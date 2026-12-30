@@ -23,6 +23,7 @@ export type {
     I18nInfo,
     Info,
     InputEvent,
+    McpStatus,
     MyDevice,
     SaveSettingsInput,
     SharedDir,

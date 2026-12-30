@@ -93,6 +93,21 @@ type LanlinkService struct {
 
 	// sharedStore 本机共享目录表（唯一写入方）；main 构造后 AttachShared 挂上。
 	sharedStore *shared.Store
+
+	// mcp MCP 回环入口的开关与状态（main 构造后 AttachMCP 挂上启停实现）。
+	mcp mcpState
+
+	// autoStart 开机自启动的注册 / 卸载（main 构造后 AttachAutoStart 挂上）。
+	// 注入回调而不是直接调包，是因为它要写系统登录项，测试得能替换。
+	autoStart func(enabled bool) error
+}
+
+// AttachAutoStart 挂上开机自启动的注册 / 卸载回调（main 构造后调用）。
+func (s *LanlinkService) AttachAutoStart(fn func(enabled bool) error) {
+	if s == nil {
+		return
+	}
+	s.autoStart = fn
 }
 
 // AttachPairing 挂上配对所需的本机身份、配对服务端与回退显示名。
@@ -268,8 +283,19 @@ func (s *LanlinkService) UpdateSettings(v settings.Settings) error {
 	if s == nil || s.settings == nil {
 		return ErrSettingsUnavailable
 	}
+	prev, gerr := s.settings.Get()
 	if err := s.settings.Set(v); err != nil {
 		return fmt.Errorf("%w: %w", ErrSettingsUpdateFailed, err)
+	}
+	// 开机自启动：值变了才动系统注册，失败原样带回（err.autostart.*），不吞。
+	if s.autoStart != nil && gerr == nil && prev.AutoStart != v.AutoStart {
+		if err := s.autoStart(v.AutoStart); err != nil {
+			// 系统注册没改成，把设置回滚回原值，免得界面显示「已开启」但实际没注册。
+			if rerr := s.settings.Set(prev); rerr != nil {
+				return fmt.Errorf("%w（回滚设置也失败：%v）", err, rerr)
+			}
+			return err
+		}
 	}
 	if s.clip != nil {
 		if err := s.clip.SetLimit(v.ClipboardLimit); err != nil {

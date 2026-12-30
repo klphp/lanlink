@@ -21,6 +21,7 @@ import (
 
 	"github.com/klphp/lanlink/internal/ai"
 	"github.com/klphp/lanlink/internal/api"
+	"github.com/klphp/lanlink/internal/autostart"
 	"github.com/klphp/lanlink/internal/clipboard"
 	"github.com/klphp/lanlink/internal/config"
 	"github.com/klphp/lanlink/internal/discovery"
@@ -393,12 +394,40 @@ func main() {
 			return "", false
 		}
 	}
-	if mcpHTTP, herr := mcp.StartHTTP(context.Background(), mcpSvc, mcp.LoopbackAddr, slog.Default()); herr != nil {
-		slog.Warn("MCP HTTP 入口未启动（不影响其余功能）", "err", herr)
-	} else {
-		defer mcpHTTP.Close()
-		slog.Info("MCP HTTP 入口已就绪", "addr", mcpHTTP.Addr(), "tools", len(mcp.ToolNames))
+	// MCP 回环入口改成按开关启停：界面能关掉它，关掉时不监听。
+	// 这里只给出启停实现，真正启动在下面 SetMcpEnabled(true) 处（初始值看设置）。
+	var mcpHTTPRef atomic.Pointer[mcp.HTTPServer]
+	var mcpMu sync.Mutex
+	startMCP := func() (string, error) {
+		mcpMu.Lock()
+		defer mcpMu.Unlock()
+		if h := mcpHTTPRef.Load(); h != nil {
+			return h.Addr(), nil
+		}
+		h, herr := mcp.StartHTTP(context.Background(), mcpSvc, mcp.LoopbackAddr, slog.Default())
+		if herr != nil {
+			return "", herr
+		}
+		mcpHTTPRef.Store(h)
+		slog.Info("MCP HTTP 入口已就绪", "addr", h.Addr(), "tools", len(mcp.ToolNames))
+		return h.Addr(), nil
 	}
+	stopMCP := func() error {
+		mcpMu.Lock()
+		defer mcpMu.Unlock()
+		h := mcpHTTPRef.Swap(nil)
+		if h == nil {
+			return nil
+		}
+		return h.Close()
+	}
+	clientsMCP := func() int {
+		if h := mcpHTTPRef.Load(); h != nil {
+			return h.Clients()
+		}
+		return 0
+	}
+	defer func() { _ = stopMCP() }()
 
 	// ── 内嵌本地 HTTP 服务 ──
 	// 先启动再开窗口：窗口里的前端可能需要立刻访问本地接口，
@@ -430,6 +459,19 @@ func main() {
 	lanlinkSvc.AttachScreenshot(svcShot, svcRemoteCli)
 	lanlinkSvc.AttachInput(svcInputCli)
 	lanlinkSvc.AttachShared(svcSharedStore)
+	// MCP 回环入口的启停与状态（界面通过 McpStatus / SetMcpEnabled 看与改）。
+	lanlinkSvc.AttachMCP(startMCP, stopMCP, clientsMCP)
+	// 开机自启动：设置里 autoStart 变了才动系统注册（macOS LaunchAgent / Windows Run 键）。
+	lanlinkSvc.AttachAutoStart(func(enabled bool) error {
+		if enabled {
+			return autostart.Enable()
+		}
+		return autostart.Disable()
+	})
+	// 初始状态：设置里没单独存 MCP 开关，默认开（回环且只绑 127.0.0.1）。
+	if err := lanlinkSvc.SetMcpEnabled(true); err != nil {
+		slog.Warn("MCP 回环入口未启动（不影响其余功能）", "err", err)
+	}
 
 	// ── AI ──
 	//

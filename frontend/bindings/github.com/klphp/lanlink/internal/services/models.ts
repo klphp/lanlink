@@ -123,6 +123,16 @@ export interface InputEvent {
 }
 
 /**
+ * McpStatus MCP 回环入口的当前状态（给界面显示）。
+ */
+export interface McpStatus {
+    "enabled": boolean;
+    "addr": string;
+    "toolCount": number;
+    "clients": number;
+}
+
+/**
  * MyDevice 本机身份（界面用来显示自己的设备名与公钥指纹）。
  */
 export interface MyDevice {

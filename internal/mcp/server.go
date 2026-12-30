@@ -263,7 +263,12 @@ const LoopbackAddr = "127.0.0.1:0"
 
 // HTTPHandler 返回 Streamable HTTP 的 http.Handler（给测试和 http.Serve 用）。
 func HTTPHandler(svc *Service, log *slog.Logger) http.Handler {
-	srv := NewServer(svc)
+	return HTTPHandlerWithServer(NewServer(svc), log)
+}
+
+// HTTPHandlerWithServer 用给到的 MCP server 构造 Streamable HTTP 的 http.Handler。
+// 把 server 单独传进来是为了把会话表暴露出去（界面要显示当前客户端数）。
+func HTTPHandlerWithServer(srv *mcpsdk.Server, log *slog.Logger) http.Handler {
 	opts := &mcpsdk.StreamableHTTPOptions{}
 	if log != nil {
 		opts.Logger = log
@@ -273,9 +278,10 @@ func HTTPHandler(svc *Service, log *slog.Logger) http.Handler {
 
 // HTTPServer 回环 HTTP 的 MCP 入口。
 type HTTPServer struct {
-	srv  *http.Server
-	addr string
-	ln   net.Listener
+	srv    *http.Server
+	mcpSrv *mcpsdk.Server
+	addr   string
+	ln     net.Listener
 }
 
 // StartHTTP 在 127.0.0.1 上起 MCP 的 HTTP 入口（端口 0 = 系统分配，真实端口读 Addr）。
@@ -295,11 +301,12 @@ func StartHTTP(ctx context.Context, svc *Service, addr string, log *slog.Logger)
 	if err != nil {
 		return nil, fmt.Errorf("%s：监听 %s 失败：%v", ErrRemoteFailed, addr, err)
 	}
+	mcpSrv := NewServer(svc)
 	srv := &http.Server{
-		Handler:           HTTPHandler(svc, log),
+		Handler:           HTTPHandlerWithServer(mcpSrv, log),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
-	hs := &HTTPServer{srv: srv, addr: ln.Addr().String(), ln: ln}
+	hs := &HTTPServer{srv: srv, mcpSrv: mcpSrv, addr: ln.Addr().String(), ln: ln}
 	go func() {
 		if serr := srv.Serve(ln); serr != nil && !errors.Is(serr, http.ErrServerClosed) {
 			if log != nil {
@@ -313,6 +320,18 @@ func StartHTTP(ctx context.Context, svc *Service, addr string, log *slog.Logger)
 
 // Addr 实际监听地址（host:port）。
 func (h *HTTPServer) Addr() string { return h.addr }
+
+// Clients 当前已建立的 MCP 会话数（界面显示用）。
+func (h *HTTPServer) Clients() int {
+	if h == nil || h.mcpSrv == nil {
+		return 0
+	}
+	n := 0
+	for range h.mcpSrv.Sessions() {
+		n++
+	}
+	return n
+}
 
 // Close 关掉 HTTP 服务。
 func (h *HTTPServer) Close() error {

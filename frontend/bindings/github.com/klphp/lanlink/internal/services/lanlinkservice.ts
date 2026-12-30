@@ -47,10 +47,25 @@ export function AddSharedDir(path: string, access: string): $CancellablePromise<
 }
 
 /**
+ * AttachAutoStart 挂上开机自启动的注册 / 卸载回调（main 构造后调用）。
+ */
+export function AttachAutoStart(fn: any): $CancellablePromise<void> {
+    return $Call.ByID(2453851122, fn);
+}
+
+/**
  * AttachInput 挂上跨机键鼠注入发起方（main 构造后调用）。
  */
 export function AttachInput(c: input$0.Client | null): $CancellablePromise<void> {
     return $Call.ByID(483318775, c);
+}
+
+/**
+ * AttachMCP 挂上 MCP 回环入口的启停实现。main 构造后调用。
+ * 挂上时不自动启动 —— 由 main 按初始状态调用 SetMcpEnabled 决定。
+ */
+export function AttachMCP(start: any, stop: any, clients: any): $CancellablePromise<void> {
+    return $Call.ByID(4081812975, start, stop, clients);
 }
 
 /**
@@ -118,6 +133,14 @@ export function ListDevices(): $CancellablePromise<$models.Device[] | null> {
  */
 export function ListSharedDirs(): $CancellablePromise<$models.SharedDir[] | null> {
     return $Call.ByID(3455635465);
+}
+
+/**
+ * McpStatus 当前 MCP 入口状态：开关、监听地址、工具数、已连客户端数。
+ * 工具数取 mcp.ToolNames 的长度，不写死。
+ */
+export function McpStatus(): $CancellablePromise<$models.McpStatus> {
+    return $Call.ByID(847337794);
 }
 
 /**
@@ -189,6 +212,14 @@ export function SendInputEvent(deviceID: string, ev: $models.InputEvent): $Cance
  */
 export function SetClipboardLocked(id: string, locked: boolean): $CancellablePromise<void> {
     return $Call.ByID(2717574868, id, locked);
+}
+
+/**
+ * SetMcpEnabled 打开 / 关掉 MCP 回环入口。关掉时释放监听端口，地址清空；
+ * 打开时重新监听并把真实地址记下来。起不来时返回 ErrMcpStartFailed 带原因。
+ */
+export function SetMcpEnabled(on: boolean): $CancellablePromise<void> {
+    return $Call.ByID(2592543049, on);
 }
 
 /**
