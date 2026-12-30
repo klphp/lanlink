@@ -54,7 +54,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 		svc = &Service{Local: &Local{}}
 	}
 	srv := mcpsdk.NewServer(&mcpsdk.Implementation{
-		Name:    "lanlink",
+		Name:    "LanLink",
 		Version: ServerVersion,
 	}, nil)
 

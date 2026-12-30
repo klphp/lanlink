@@ -3,7 +3,7 @@
 #
 # The lines below are called `modelines`. See `:help modeline`
 
-name: "lanlink"
+name: "LanLink"
 arch: ${GOARCH}
 platform: "linux"
 version: "0.1.0"
@@ -17,11 +17,11 @@ license: "MIT"
 release: "1"
 
 contents:
-  - src: "./bin/lanlink"
-    dst: "/usr/local/bin/lanlink"
+  - src: "./bin/LanLink"
+    dst: "/usr/local/bin/LanLink"
   - src: "./build/appicon.png"
     dst: "/usr/share/icons/hicolor/128x128/apps/lanlink.png"
-  - src: "./build/linux/lanlink.desktop"
+  - src: "./build/linux/LanLink.desktop"
     dst: "/usr/share/applications/lanlink.desktop"
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
