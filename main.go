@@ -519,6 +519,8 @@ func main() {
 		// 或 macOS 的 Cmd+Q。设成 true 的话关掉设置窗口进程就没了。
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: false,
+			// Accessory：不进 Dock、不出菜单栏应用菜单，只在菜单栏留托盘图标。
+			ActivationPolicy: application.ActivationPolicyAccessory,
 		},
 	}
 
