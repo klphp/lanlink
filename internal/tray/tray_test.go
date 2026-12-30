@@ -1,0 +1,209 @@
+package tray
+
+import (
+	"strings"
+	"testing"
+)
+
+// 菜单模型是纯函数，直接按原型逐项断言：顺序、文案、置灰条件。
+func labels(items []Item) []string {
+	out := make([]string, 0, len(items))
+	for _, it := range items {
+		switch {
+		case it.IsSeparator:
+			out = append(out, "---")
+		default:
+			out = append(out, it.Label)
+		}
+	}
+	return out
+}
+
+func findItem(items []Item, label string) (Item, bool) {
+	for _, it := range items {
+		if it.Label == label {
+			return it, true
+		}
+	}
+	return Item{}, false
+}
+
+func TestBuildMenuOrderAndLabels(t *testing.T) {
+	got := labels(BuildMenu(Model{OnlineCount: 0}))
+	want := []string{
+		"LanLink · 在线 · 0 台设备",
+		"---",
+		"键盘鼠标控制",
+		"截取对方屏幕",
+		"发送文件…",
+		"共享目录",
+		"在访达中打开共享目录",
+		"---",
+		"打开设置…",
+		"查看共享剪贴板内容",
+		"---",
+		"退出 LanLink",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("菜单项数 %d，期望 %d：%v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("第 %d 项 = %q，期望 %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestBuildMenuStatusLineFollowsCount(t *testing.T) {
+	cases := []struct {
+		name string
+		n    int
+		want string
+	}{
+		{"0 台", 0, "LanLink · 在线 · 0 台设备"},
+		{"1 台", 1, "LanLink · 在线 · 1 台设备"},
+		{"3 台", 3, "LanLink · 在线 · 3 台设备"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := BuildMenu(Model{OnlineCount: c.n})
+			if len(m) == 0 || !m[0].IsStatus {
+				t.Fatal("第一项应是状态行")
+			}
+			if m[0].Label != c.want {
+				t.Errorf("状态行 = %q，期望 %q", m[0].Label, c.want)
+			}
+			if m[0].Enabled {
+				t.Error("状态行不应可点")
+			}
+		})
+	}
+}
+
+func TestBuildMenuNoDevicesDisablesDeviceItems(t *testing.T) {
+	m := BuildMenu(Model{OnlineCount: 0, ClipboardEnabled: false, OnOpenSettings: func() {}})
+	for _, label := range []string{LabelControl, LabelCapture, LabelSendFiles} {
+		it, ok := findItem(m, label)
+		if !ok {
+			t.Fatalf("缺少菜单项 %q", label)
+		}
+		if it.Enabled {
+			t.Errorf("0 台设备时 %q 应置灰", label)
+		}
+		if len(it.Children) != 0 {
+			t.Errorf("0 台设备时 %q 子菜单应为空", label)
+		}
+	}
+	// 本机相关的项照常可点（打开设置；共享目录为空时置灰）
+	it, _ := findItem(m, LabelOpenSettings)
+	if !it.Enabled {
+		t.Error("打开设置… 应可点")
+	}
+	dir, _ := findItem(m, LabelSharedDirs)
+	if dir.Enabled {
+		t.Error("0 条共享目录时 共享目录 应置灰")
+	}
+	open, _ := findItem(m, LabelOpenSharedDir)
+	if open.Enabled {
+		t.Error("0 条共享目录时 在访达中打开共享目录 应置灰")
+	}
+	cb, _ := findItem(m, LabelViewClipboard)
+	if cb.Enabled {
+		t.Error("剪贴板未配置时 查看共享剪贴板内容 应置灰")
+	}
+}
+
+func TestBuildMenuWithDeviceEnablesAndListsName(t *testing.T) {
+	m := BuildMenu(Model{
+		OnlineCount:     1,
+		Devices:         []Device{{Name: "MacBook-Pro"}},
+		OnControlDevice: func(string) {},
+		OnCaptureScreen: func(string) {},
+		OnSendFiles:     func(string) {},
+	})
+	for _, label := range []string{LabelControl, LabelCapture, LabelSendFiles} {
+		it, ok := findItem(m, label)
+		if !ok {
+			t.Fatalf("缺少菜单项 %q", label)
+		}
+		if !it.Enabled {
+			t.Errorf("有设备时 %q 应可点", label)
+		}
+		if len(it.Children) != 1 || it.Children[0].Label != "MacBook-Pro" {
+			t.Errorf("%q 子菜单 = %v，期望含 MacBook-Pro", label, labels(it.Children))
+		}
+	}
+}
+
+func TestBuildMenuSharedDirs(t *testing.T) {
+	var opened string
+	m := BuildMenu(Model{
+		SharedDirs:      []string{"~/Work/lanlink-demo", "~/Pictures/screenshots"},
+		OnOpenSharedDir: func(d string) { opened = d },
+	})
+	it, _ := findItem(m, LabelSharedDirs)
+	if !it.Enabled {
+		t.Error("有共享目录时 共享目录 应可点")
+	}
+	if len(it.Children) != 2 {
+		t.Fatalf("共享目录子菜单应 2 项，得到 %d", len(it.Children))
+	}
+	it.Children[0].Action()
+	if opened != "~/Work/lanlink-demo" {
+		t.Errorf("点第一项应回传第一个目录，得到 %q", opened)
+	}
+	open, _ := findItem(m, LabelOpenSharedDir)
+	if !open.Enabled {
+		t.Error("有共享目录时 在访达中打开共享目录 应可点")
+	}
+	open.Action()
+	if opened != "~/Work/lanlink-demo" {
+		t.Errorf("在访达中打开应回传第一个目录，得到 %q", opened)
+	}
+}
+
+func TestBuildMenuActionsFire(t *testing.T) {
+	var got []string
+	m := BuildMenu(Model{
+		OnOpenSettings: func() { got = append(got, "settings") },
+		OnQuit:         func() { got = append(got, "quit") },
+	})
+	it, _ := findItem(m, LabelOpenSettings)
+	if !it.Enabled || it.Action == nil {
+		t.Fatal("打开设置… 应有动作")
+	}
+	it.Action()
+	q, _ := findItem(m, LabelQuit)
+	q.Action()
+	if strings.Join(got, ",") != "settings,quit" {
+		t.Errorf("回调顺序 = %v", got)
+	}
+}
+
+// 四态图标：每个状态都要能取到非空 PNG 字节（嵌入的图标文件没漏）。
+func TestIconBytesForAllStates(t *testing.T) {
+	states := []State{StateIdle, StateOnline, StateMirroring, StateCaptured}
+	for _, s := range states {
+		b, err := IconBytes(s)
+		if err != nil {
+			t.Errorf("%s: %v", s, err)
+			continue
+		}
+		if len(b) == 0 {
+			t.Errorf("%s: 图标字节为空", s)
+		}
+		// PNG 魔数，防止嵌到空文件或错文件
+		if len(b) < 8 || string(b[:8]) != "\x89PNG\r\n\x1a\n" {
+			t.Errorf("%s: 不是 PNG（前 8 字节 %q）", s, b[:min(8, len(b))])
+		}
+		if State(s).Tooltip() == "" {
+			t.Errorf("%s: tooltip 为空", s)
+		}
+	}
+}
+
+func TestIconBytesUnknownStateErrors(t *testing.T) {
+	if _, err := IconBytes(State("nope")); err == nil {
+		t.Error("未知状态应报错，而不是返回空图标")
+	}
+}

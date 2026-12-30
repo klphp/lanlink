@@ -20,7 +20,7 @@ windows:
     minHeight: 600
     url: /
     frameless: true        # macOS 走系统红绿灯，Windows 走自绘控件
-    main: true             # 标记为主窗口（关闭即退出）
+    main: true             # 标记为主窗口（托盘常驻下不再随启动打开；第二个实例激活时用它）
 
     # 标题栏元素显隐。两个都缺省 true。
     #

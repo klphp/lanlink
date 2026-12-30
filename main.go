@@ -23,6 +23,7 @@ import (
 	"github.com/klphp/lanlink/internal/server"
 	"github.com/klphp/lanlink/internal/services"
 	"github.com/klphp/lanlink/internal/settings"
+	"github.com/klphp/lanlink/internal/tray"
 	"github.com/klphp/lanlink/internal/update"
 	"github.com/klphp/lanlink/internal/window"
 )
@@ -128,8 +129,10 @@ func main() {
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
 		},
+		// 托盘常驻：关掉最后一个窗口不退出进程 —— 真退出走托盘「退出 LanLink」
+		// 或 macOS 的 Cmd+Q。设成 true 的话关掉设置窗口进程就没了。
 		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
 	}
 
@@ -198,9 +201,26 @@ func main() {
 	// 用一个全局 holder 把 manager 挂上去，第一次调用时绑定。
 	window.Bind(windowManager)
 
-	if err := windowManager.Main(); err != nil {
-		log.Fatalf("failed to open the main window: %v", err)
-	}
+	// ── 托盘常驻 ──
+	//
+	// 启动不打开任何窗口，只出托盘图标（AUTO_OPEN 调试开关仍在下面）。
+	// 窗口关闭不退出（见 internal/window/manager.go），真退出只有托盘菜单里的
+	// 「退出 LanLink」与 macOS 的 Cmd+Q。
+	//
+	// 回调都从 main 注入：tray 包不认识窗口管理器，也不认识 app 全局。
+	trayApp := tray.New(app, tray.Model{
+		OnlineCount: 0, // 设备层未接入，恒为 0
+		OnOpenSettings: func() {
+			if err := windowManager.Open("settings"); err != nil {
+				slog.Error("托盘打开设置窗口失败", "err", err)
+			}
+		},
+		OnQuit: func() {
+			slog.Info("托盘退出 LanLink")
+			app.Quit()
+		},
+	})
+	_ = trayApp
 
 	// 调试开关：AUTO_OPEN=settings 启动后自动打开指定窗口。
 	//

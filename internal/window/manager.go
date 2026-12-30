@@ -57,6 +57,10 @@ func NewManager(app *application.App, cfg config.WindowsConfig) *Manager {
 }
 
 // Main 打开主窗口。
+//
+// 托盘常驻之后启动不再调用它（启动只出托盘图标，见 main.go）；
+// 保留它是为了「第二个实例被启动时把主窗口拉到前面」这类显式入口，
+// 主窗口配置（config/windows.yaml 的 main: true）因此仍是活的，不是孤儿。
 func (m *Manager) Main() error {
 	name, ok := mainName(m.cfg)
 	if !ok {
@@ -80,9 +84,8 @@ func mainName(cfg config.WindowsConfig) (string, bool) {
 
 // isMainWindow 报告 name 是不是主窗口。
 //
-// 刻意复用 mainName 的判断（main: true 优先，其次叫 "main" 的那个），
-// 而不是只看 def.Main：两处各写一套的话，会出现「Main() 认它是主窗口并打开、
-// 关闭时却不退出」的不一致 —— 那种 bug 只在没标 main: true 的应用上复现。
+// 托盘常驻之后，「关主窗口就退出」的语义已经取消（关窗口不退出，
+// 真退出走托盘菜单或 Cmd+Q），这里只保留判定给 Main() 用。
 func (m *Manager) isMainWindow(name string) bool {
 	main, ok := mainName(m.cfg)
 	return ok && main == name
@@ -117,22 +120,16 @@ func (m *Manager) Open(name string) error {
 	win := m.app.Window.NewWithOptions(buildOptions(name, def))
 	m.open[name] = win
 
-	// 窗口关闭后从表里移除，否则再次 Open 会聚焦一个已销毁的窗口
+	// 窗口关闭后从表里移除，否则再次 Open 会聚焦一个已销毁的窗口。
+	//
+	// 托盘常驻：关掉窗口只销毁窗口，不退出应用 —— 真退出只有托盘里的
+	// 「退出 LanLink」或 macOS 的 Cmd+Q。原来这里「关主窗口就 Quit」的
+	// 逻辑连同 main.go 的 ApplicationShouldTerminateAfterLastWindowClosed
+	// 一起移除；否则在托盘常驻下关掉设置窗口，进程就没了。
 	win.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) {
 		m.mu.Lock()
 		delete(m.open, name)
 		m.mu.Unlock()
-
-		// 关掉主窗口就退出整个应用。
-		//
-		// macOS 有 ApplicationShouldTerminateAfterLastWindowClosed 帮忙做这件事，
-		// Windows **没有**对应机制：不显式 Quit 的话进程会变成「没有窗口的僵尸」，
-		// 用户再双击时新实例被单实例机制拦下去激活一个已经不存在的窗口，
-		// 表现就是「双击毫无反应」，只能去任务管理器杀进程。
-		if m.isMainWindow(name) {
-			slog.Info("主窗口已关闭，退出应用", "window", name)
-			m.app.Quit()
-		}
 	})
 
 	// 子窗口相对父窗口居中。
