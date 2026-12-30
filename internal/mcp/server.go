@@ -39,6 +39,7 @@ var ToolNames = []string{
 	ToolFSTail, ToolFSPut, ToolFSGet, ToolExecBG, ToolJobStatus, ToolJobLog, ToolJobKill,
 	ToolScreenshotList, ToolScreenshotCapture, ToolFileSend, ToolPermissionStatus,
 	ToolDisplayList, ToolWindowList, ToolUITree, ToolUIFind,
+	ToolInputEvent, ToolInputPermission,
 }
 
 // ServerVersion 写进 MCP server 实现信息里。
@@ -227,6 +228,23 @@ func NewServer(svc *Service) *mcpsdk.Server {
 		Description: "在辅助功能树里找节点：role / title / titleContains 至少给一个，返回 path、role、title、value 与位置；多于 50 条截断并置 truncated。",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in UIFindIn) (*mcpsdk.CallToolResult, UIFindOut, error) {
 		out, err := svc.UIFind(ctx, in)
+		return nil, out, err
+	})
+
+	// ── 第五批 2 个：键鼠控制 ─────────────────────────────────────
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolInputEvent,
+		Description: "向目标设备注入一条键鼠事件（type：move/moveTo/mouseDown/mouseUp/click/rightClick/scroll/keyDown/keyUp/type）。未获辅助功能授权回 err.input.permissionDenied 加指引，对方操作权限为禁止回带设备名的拒绝。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in InputEventIn) (*mcpsdk.CallToolResult, InputEventOut, error) {
+		out, err := svc.InputEvent(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolInputPermission,
+		Description: "查询目标设备键鼠注入所需的辅助功能授权状态（granted / hint）。未授权时 hint 给出「系统设置 → 隐私与安全性 → 辅助功能」指引。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in InputPermissionIn) (*mcpsdk.CallToolResult, InputPermissionOut, error) {
+		out, err := svc.InputPermission(ctx, in)
 		return nil, out, err
 	})
 

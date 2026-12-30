@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/klphp/lanlink/internal/input"
 	"github.com/klphp/lanlink/internal/pair"
 	"github.com/klphp/lanlink/internal/remote"
 	"github.com/klphp/lanlink/internal/screenshot"
@@ -50,6 +51,12 @@ type Service struct {
 
 	// UI 本机界面树服务（window.list / ui.tree / ui.find，internal/uiapi）。
 	UI *uiapi.Service
+
+	// ── 第五批：键鼠控制复用的已有后端（nil 时相关工具返回不可用错误，不静默）──
+	// Input 本机键鼠注入服务（input.event / input.permission）。
+	Input *input.Service
+	// InputClient 跨机键鼠注入发起方（通道操作 input.event）。
+	InputClient *input.Client
 }
 
 func (s *Service) log() *slog.Logger {
@@ -254,6 +261,9 @@ type RemoteServer struct {
 	Log    *slog.Logger
 	// UI 本机界面树服务（window.list / ui.tree / ui.find 的被请求方执行器）。
 	UI *uiapi.Service
+	// Input 本机键鼠注入服务（mcp.inputperm 的被请求方执行器；input.event 由
+	// internal/input 自己的 Server 注册，不在这里重复注册）。
+	Input *input.Service
 
 	// puts fs.put 的进行中会话表（第一次用时建；进程重启即丢）。
 	putsOnce sync.Once
@@ -320,6 +330,10 @@ func (r *RemoteServer) Register(srv *pair.Server) {
 	srv.Handle(OpWindows, r.handle(r.windows))
 	srv.Handle(OpUITree, r.handle(r.uitree))
 	srv.Handle(OpUIFind, r.handle(r.uifind))
+
+	// 第五批：键鼠控制。input.event 由 internal/input 的 Server 直接注册（同一 op），
+	// 这里只注册辅助功能授权状态的查询操作。
+	srv.Handle(OpInputPerm, r.handle(r.inputperm))
 }
 
 // handle 统一做三件事：解 JSON、查操作权限、调本机实现；任何失败都带明确错误码返回。
