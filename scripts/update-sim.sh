@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 
 VERSION="${1:-9.9.9}"
 PORT="${PORT:-8790}"
-SIMDIR="${SIMDIR:-/tmp/deskkit-sim}"
+SIMDIR="${SIMDIR:-/tmp/lanlink-sim}"
 SIMBIN="${SIMBIN:-/tmp/mock-updater-sim}"
 DEVCFG="${DEVCFG:-/tmp/dev-app.yaml}"
 
@@ -42,19 +42,19 @@ python3 - "$PORT" "$DEVCFG" <<'PY'
 import pathlib, sys
 port, out = sys.argv[1], sys.argv[2]
 src = pathlib.Path("config/app.yaml").read_text(encoding="utf-8")
-dev = src.replace('  repository: "klphp/deskkit-excel"',
-                  f'  repository: "klphp/deskkit-excel"\n  baseURL: "http://127.0.0.1:{port}"', 1)
+dev = src.replace('  repository: "klphp/lanlink"',
+                  f'  repository: "klphp/lanlink"\n  baseURL: "http://127.0.0.1:{port}"', 1)
 pathlib.Path(out).write_text(dev, encoding="utf-8")
 print(f"  {out}")
 PY
 
 echo "-- 3) self-check (no window, no release needed) --"
-if ! CGO_ENABLED=1 go build -tags production -o bin/deskkit . ; then
+if ! CGO_ENABLED=1 go build -tags production -o bin/lanlink . ; then
   echo "build failed" >&2
   exit 1
 fi
-DESKKIT_CONFIG="$DEVCFG" ./bin/deskkit --check-update | tee /tmp/update-probe.json
+APP_CONFIG="$DEVCFG" ./bin/lanlink --check-update | tee /tmp/update-probe.json
 
 echo
 echo "verdict: available=true with an asset and checksum=ok means the whole chain works."
-echo "to verify what the UI says, run: ./bin/deskkit (config already points at the local source)"
+echo "to verify what the UI says, run: ./bin/lanlink (config already points at the local source)"

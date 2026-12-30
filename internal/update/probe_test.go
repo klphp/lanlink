@@ -31,7 +31,7 @@ func TestProbeEndpointLocal(t *testing.T) {
 			"version":       "9.9.9",
 			"artifacts": []map[string]any{{
 				"url":        srv.URL + "/artifact.zip",
-				"filename":   "deskkit-9.9.9-" + runtime.GOOS + "-" + runtime.GOARCH + ".zip",
+				"filename":   "lanlink-9.9.9-" + runtime.GOOS + "-" + runtime.GOARCH + ".zip",
 				"platform":   runtime.GOOS,
 				"arch":       runtime.GOARCH,
 				"digestAlgo": "sha256",
@@ -90,7 +90,7 @@ func TestProbeEndpointDetectsBadDigest(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"version": "2.0.0",
 			"artifacts": []map[string]any{{
-				"url": srv.URL + "/a.zip", "filename": "deskkit-2.0.0.zip",
+				"url": srv.URL + "/a.zip", "filename": "lanlink-2.0.0.zip",
 				"platform": runtime.GOOS, "arch": runtime.GOARCH,
 				"digestAlgo": "sha256", "digest": strings.Repeat("0", 64),
 			}},
@@ -133,15 +133,15 @@ func TestVersionNewer(t *testing.T) {
 func TestPickAsset(t *testing.T) {
 	assets := []ghAsset{
 		{Name: "SHA256SUMS"},
-		{Name: "deskkit-1.0.0-windows-amd64.zip.asc"},
-		{Name: "deskkit-1.0.0-installer.exe"},
-		{Name: "deskkit-1.0.0-darwin-arm64.zip"},
-		{Name: "deskkit-1.0.0-windows-amd64.zip"},
+		{Name: "lanlink-1.0.0-windows-amd64.zip.asc"},
+		{Name: "lanlink-1.0.0-installer.exe"},
+		{Name: "lanlink-1.0.0-darwin-arm64.zip"},
+		{Name: "lanlink-1.0.0-windows-amd64.zip"},
 	}
-	if idx := pickAsset(assets, "windows", "amd64"); idx < 0 || assets[idx].Name != "deskkit-1.0.0-windows-amd64.zip" {
+	if idx := pickAsset(assets, "windows", "amd64"); idx < 0 || assets[idx].Name != "lanlink-1.0.0-windows-amd64.zip" {
 		t.Errorf("windows/amd64 挑错了: idx=%d", idx)
 	}
-	if idx := pickAsset(assets, "darwin", "arm64"); idx < 0 || assets[idx].Name != "deskkit-1.0.0-darwin-arm64.zip" {
+	if idx := pickAsset(assets, "darwin", "arm64"); idx < 0 || assets[idx].Name != "lanlink-1.0.0-darwin-arm64.zip" {
 		t.Errorf("darwin/arm64 挑错了: idx=%d", idx)
 	}
 	if idx := pickAsset(assets, "linux", "amd64"); idx != -1 {

@@ -48,7 +48,7 @@ func TestWindowsManifestIsValid(t *testing.T) {
 		t.Fatal("assemblyIdentity 缺少 name")
 	}
 	// 注意：base 自己保留模板名 lanlink 是对的；
-	// 应用侧（复制 base 之后）才需要改成本应用的标识 —— deskkit 那边有对应断言。
+	// 应用侧（复制基础骨架之后）才需要改成本应用的标识。
 
 	// DPI 与提权级别：都影响真实显示效果，缺了会出现模糊或不该弹的 UAC
 	if !strings.Contains(src, "dpiAwareness") {

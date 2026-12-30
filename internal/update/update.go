@@ -480,9 +480,9 @@ func (m *Manager) releaseURL(rel *updater.Release) string {
 func (m *Manager) downloadAndOpenDMG(ctx context.Context, url string) error {
 	name := path.Base(url)
 	if !strings.HasSuffix(strings.ToLower(name), ".dmg") {
-		name = "deskkit-update.dmg"
+		name = "lanlink-update.dmg"
 	}
-	dir := filepath.Join(os.TempDir(), "deskkit-update")
+	dir := filepath.Join(os.TempDir(), "lanlink-update")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("update: create dir: %w", err)
 	}
@@ -492,7 +492,7 @@ func (m *Manager) downloadAndOpenDMG(ctx context.Context, url string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "deskkit-updater")
+	req.Header.Set("User-Agent", "lanlink-updater")
 	resp, err := httpClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("update: download: %w", err)

@@ -149,7 +149,7 @@ func fetchLatestRelease(ctx context.Context, cfg config.Update) (ghRelease, stri
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "deskkit-update-probe")
+	req.Header.Set("User-Agent", "lanlink-update-probe")
 	resp, err := httpClient().Do(req)
 	if err != nil {
 		return rel, "network: " + err.Error()
@@ -247,7 +247,7 @@ func pickAsset(assets []ghAsset, platform, arch string) int {
 
 func fetchChecksumAt(ctx context.Context, url, assetName string) (string, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	req.Header.Set("User-Agent", "deskkit-update-probe")
+	req.Header.Set("User-Agent", "lanlink-update-probe")
 	resp, err := httpClient().Do(req)
 	if err != nil {
 		return "", err
@@ -278,7 +278,7 @@ func fetchSiblingChecksum(ctx context.Context, cfg config.Update, assetName stri
 	}
 	url := fmt.Sprintf("https://github.com/%s/releases/latest/download/%s", cfg.Repository, cfg.ChecksumAsset)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	req.Header.Set("User-Agent", "deskkit-update-probe")
+	req.Header.Set("User-Agent", "lanlink-update-probe")
 	resp, err := httpClient().Do(req)
 	if err != nil {
 		return "", err
@@ -342,7 +342,7 @@ func probeEndpoint(ctx context.Context, cfg config.Update, platform, arch string
 
 func downloadDigest(ctx context.Context, url string) (string, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	req.Header.Set("User-Agent", "deskkit-update-probe")
+	req.Header.Set("User-Agent", "lanlink-update-probe")
 	resp, err := httpClient().Do(req)
 	if err != nil {
 		return "", err

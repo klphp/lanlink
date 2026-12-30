@@ -20,7 +20,7 @@ import (
 
 func TestManualDownloadURLPrefersDMG(t *testing.T) {
 	res := &Result{
-		DownloadURL: "https://example.com/deskkit-0.2.0-darwin-amd64.dmg",
+		DownloadURL: "https://example.com/lanlink-0.2.0-darwin-amd64.dmg",
 		ReleaseURL:  "https://example.com/releases/tag/v0.2.0",
 	}
 	got := manualDownloadURL(res, "https://example.com/fallback")
@@ -48,16 +48,16 @@ func TestManualDownloadURLFallsBackToConfig(t *testing.T) {
 
 func TestPickDMG(t *testing.T) {
 	assets := []ghAsset{
-		{Name: "deskkit-0.2.0-windows-amd64.zip"},
-		{Name: "deskkit-0.2.0-darwin-amd64.zip"},
-		{Name: "deskkit-0.2.0-darwin-arm64.zip"},
-		{Name: "deskkit-0.2.0-darwin-amd64.dmg"},
-		{Name: "deskkit-0.2.0-darwin-arm64.dmg"},
+		{Name: "lanlink-0.2.0-windows-amd64.zip"},
+		{Name: "lanlink-0.2.0-darwin-amd64.zip"},
+		{Name: "lanlink-0.2.0-darwin-arm64.zip"},
+		{Name: "lanlink-0.2.0-darwin-amd64.dmg"},
+		{Name: "lanlink-0.2.0-darwin-arm64.dmg"},
 	}
 
 	cases := []struct{ arch, want string }{
-		{"amd64", "deskkit-0.2.0-darwin-amd64.dmg"},
-		{"arm64", "deskkit-0.2.0-darwin-arm64.dmg"},
+		{"amd64", "lanlink-0.2.0-darwin-amd64.dmg"},
+		{"arm64", "lanlink-0.2.0-darwin-arm64.dmg"},
 	}
 	for _, c := range cases {
 		i := pickDMG(assets, "darwin", c.arch)
@@ -74,7 +74,7 @@ func TestPickDMG(t *testing.T) {
 		t.Fatalf("不该为不存在的架构挑出资产，却挑到 %s", assets[i].Name)
 	}
 	// 只有 zip 时必须明确给不出 dmg（让上层退到发布页），绝不能返回 zip
-	zipOnly := []ghAsset{{Name: "deskkit-0.2.0-darwin-amd64.zip"}}
+	zipOnly := []ghAsset{{Name: "lanlink-0.2.0-darwin-amd64.zip"}}
 	if i := pickDMG(zipOnly, "darwin", "amd64"); i >= 0 {
 		t.Fatalf("只有 zip 时不该返回任何资产，却返回 %s", zipOnly[i].Name)
 	}
@@ -84,11 +84,11 @@ func TestPickDMG(t *testing.T) {
 // 整条链路，包括 BaseURL 指向内网模拟源的情况。
 func TestDMGURLFromMockServer(t *testing.T) {
 	srv := mockReleaseServer(t, `{"tag_name":"v9.9.9","assets":[
-		{"name":"deskkit-9.9.9-windows-amd64.zip","browser_download_url":"http://x/w.zip","size":1},
-		{"name":"deskkit-9.9.9-darwin-amd64.zip","browser_download_url":"http://x/m.zip","size":1},
-		{"name":"deskkit-9.9.9-darwin-amd64.dmg","browser_download_url":"http://x/m.dmg","size":1}]}`)
+		{"name":"lanlink-9.9.9-windows-amd64.zip","browser_download_url":"http://x/w.zip","size":1},
+		{"name":"lanlink-9.9.9-darwin-amd64.zip","browser_download_url":"http://x/m.zip","size":1},
+		{"name":"lanlink-9.9.9-darwin-amd64.dmg","browser_download_url":"http://x/m.dmg","size":1}]}`)
 
-	cfg := config.Update{Enabled: true, Provider: "github", Repository: "klphp/deskkit-excel", APIBaseURL: srv}
+	cfg := config.Update{Enabled: true, Provider: "github", Repository: "klphp/lanlink", APIBaseURL: srv}
 	got := DMGURL(context.Background(), cfg, "darwin", "amd64")
 	if !strings.HasSuffix(got, ".dmg") {
 		t.Fatalf("应拿到 dmg 直链，实际: %q", got)
@@ -104,7 +104,7 @@ func TestDMGURLFromMockServer(t *testing.T) {
 func mockReleaseServer(t *testing.T, body string) string {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/repos/klphp/deskkit-excel/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/repos/klphp/lanlink/releases/latest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(body))
 	})

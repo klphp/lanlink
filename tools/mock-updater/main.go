@@ -57,13 +57,13 @@ type release struct {
 func main() {
 	var (
 		version   = flag.String("version", "9.9.9", "latest version to simulate (a leading v is optional)")
-		dir       = flag.String("dir", filepath.Join(os.TempDir(), "deskkit-sim"), "directory for assets and manifests")
+		dir       = flag.String("dir", filepath.Join(os.TempDir(), "lanlink-sim"), "directory for assets and manifests")
 		port      = flag.Int("port", 8790, "listen port")
 		note      = flag.String("notes", "local simulation build", "release notes")
 		bind      = flag.String("bind", "0.0.0.0", "listen address (must be 0.0.0.0 inside a container; 127.0.0.1 is only visible on the local loopback)")
 		publicURL = flag.String("public-url", "", "asset download URL prefix (inside a container use http://<lan-ip>:<port>)")
 		dmgOnly   = flag.Bool("dmg-only", false, "macOS 只发 dmg（模拟真实发布形态）")
-		appName   = flag.String("app", "deskkit", "artifact filename prefix (app name)")
+		appName   = flag.String("app", "lanlink", "artifact filename prefix (app name)")
 		plats     = flag.String("platforms", "windows/amd64,darwin/amd64,darwin/arm64",
 			"platform/arch pairs to simulate, comma separated (GOOS is linux inside a container, so runtime detection cannot be used)")
 	)
@@ -158,7 +158,7 @@ func main() {
 		c.JSON(http.StatusOK, release{
 			HTMLURL:     base + "/releases/tag/" + tag,
 			TagName:     tag,
-			Name:        "DeskKit Excel " + tag,
+			Name:        "LanLink " + tag,
 			Body:        *note,
 			PublishedAt: time.Now().UTC().Format(time.RFC3339),
 			Assets:      ghAssets,
@@ -197,7 +197,7 @@ func main() {
 	})
 
 	log.Printf("mock updater: %s @ %s (%d platform assets)", tag, base, len(assets))
-	log.Printf("client config: update.baseURL: %q , update.repository: \"klphp/deskkit-excel\"", base)
+	log.Printf("client config: update.baseURL: %q , update.repository: \"klphp/lanlink\"", base)
 	addr := fmt.Sprintf("%s:%d", *bind, *port)
 	log.Printf("listening on %s", addr)
 	if err := r.Run(addr); err != nil {
