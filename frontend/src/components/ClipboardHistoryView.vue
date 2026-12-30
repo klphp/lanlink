@@ -174,7 +174,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="mx-auto max-w-3xl space-y-4 p-4">
+  <div class="w-full space-y-4 p-4">
     <!-- 顶部统计行 + 清空 -->
     <div class="flex flex-wrap items-center justify-between gap-2">
       <span class="min-w-0 truncate text-sm text-muted-foreground">

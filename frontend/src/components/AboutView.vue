@@ -28,7 +28,7 @@ const { t } = useI18n();
 </script>
 
 <template>
-  <div class="mx-auto max-w-md space-y-4 p-6">
+  <div class="w-full space-y-4 p-6">
     <div class="rounded-lg border border-border bg-card p-6 text-center">
       <div
         class="mx-auto mb-3 grid h-14 w-14 place-items-center rounded-xl bg-primary text-xl font-bold text-primary-foreground"

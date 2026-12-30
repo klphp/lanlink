@@ -286,7 +286,7 @@ async function openWindow(name: string) {
 
         <div class="min-h-0 flex-1 overflow-y-auto p-6">
           <!-- 首页 -->
-          <div v-if="active === 'home'" class="mx-auto max-w-2xl space-y-4">
+          <div v-if="active === 'home'" class="w-full space-y-4">
             <div class="rounded-lg border border-border bg-card p-6">
               <h2 class="mb-2 text-lg font-semibold">模板已跑通</h2>
               <p class="text-sm leading-relaxed text-muted-foreground">
@@ -337,7 +337,7 @@ async function openWindow(name: string) {
           </div>
 
           <!-- 文档 -->
-          <div v-else-if="active === 'docs'" class="mx-auto max-w-2xl space-y-4">
+          <div v-else-if="active === 'docs'" class="w-full space-y-4">
             <div class="rounded-lg border border-border bg-card p-6">
               <h3 class="mb-3 text-sm font-semibold">目录结构</h3>
               <pre class="select-text overflow-x-auto rounded-md bg-muted p-4 font-mono text-xs leading-relaxed">main.go              入口：装配配置 / 服务 / 窗口

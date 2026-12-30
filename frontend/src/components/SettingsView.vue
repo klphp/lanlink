@@ -144,7 +144,7 @@ async function installUpdate() {
 </script>
 
 <template>
-  <div class="mx-auto max-w-md space-y-4 p-6">
+  <div class="w-full space-y-4 p-6">
     <!-- ── 本机设置 ── -->
     <LocalSettingsPanel />
 
