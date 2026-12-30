@@ -7,7 +7,7 @@
  * 权限取值都由后端校验，前端把输入原样传过去，失败时把后端返回的错误文案
  * 显示出来，不静默吞掉。
  */
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { SharedDir } from "../../bindings/github.com/klphp/lanlink/internal/services/models.js";
 import { useI18n } from "../i18n";
@@ -26,6 +26,9 @@ const loadError = ref("");
 const rowBusy = ref("");
 const rowErrors = ref<Record<string, string>>({});
 
+/** 任意写操作（添加 / 权限切换 / 移除）进行中：行内按钮全部禁用，不并行写。 */
+const busy = computed(() => !!rowBusy.value || adding.value);
+
 function setRowError(path: string, msg: string) {
   const next = { ...rowErrors.value };
   if (msg) next[path] = msg;
@@ -36,6 +39,7 @@ function setRowError(path: string, msg: string) {
 async function load() {
   loading.value = true;
   loadError.value = "";
+  addError.value = "";
   try {
     const list = await LanlinkService.ListSharedDirs();
     dirs.value = Array.isArray(list) ? [...list] : [];
@@ -178,7 +182,7 @@ onMounted(load);
               class="whitespace-nowrap shrink-0"
               :color="normalizedAccess(d.access) === a ? 'primary' : 'neutral'"
               :variant="normalizedAccess(d.access) === a ? 'solid' : 'outline'"
-              :disabled="!!rowBusy"
+              :disabled="busy"
               :label="t(`settings.shared.access.${a}`)"
               @click="setAccess(d, a)"
             />
@@ -189,7 +193,7 @@ onMounted(load);
             color="neutral"
             variant="outline"
             class="shrink-0 whitespace-nowrap"
-            :disabled="!!rowBusy"
+            :disabled="busy"
             :label="t('settings.shared.remove')"
             @click="removeDir(d)"
           />
