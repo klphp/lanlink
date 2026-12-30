@@ -254,6 +254,13 @@ export function SetSharedDirAccess(path: string, access: string): $CancellablePr
 }
 
 /**
+ * SetTrustPort 告诉服务本机可信通道实际监听端口（端口回退后与默认端口不同）。
+ */
+export function SetTrustPort(port: number): $CancellablePromise<void> {
+    return $Call.ByID(3714981929, port);
+}
+
+/**
  * StartPairing 生成并返回本机的一次性配对码（6 位数字，默认 5 分钟有效）。
  * 第二次调用会作废上一个码。返回的 expiresAt 是 RFC3339（UTC）。
  */
