@@ -38,8 +38,7 @@ The effective behaviour is determined by the combination of both:
 
 ## Status
 
-Early stage: the skeleton is in place.
-Business code has not landed yet.
+Core backend is complete (device discovery, pairing and encrypted channel, clipboard, file transfer); the UI is being wired up.
 
 ## Build
 

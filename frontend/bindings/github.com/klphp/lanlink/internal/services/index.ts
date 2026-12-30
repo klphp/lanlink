@@ -3,11 +3,13 @@
 
 import * as AIService from "./aiservice.js";
 import * as AppService from "./appservice.js";
+import * as LanlinkService from "./lanlinkservice.js";
 import * as UpdateService from "./updateservice.js";
 import * as WindowService from "./windowservice.js";
 export {
     AIService,
     AppService,
+    LanlinkService,
     UpdateService,
     WindowService
 };
@@ -16,6 +18,7 @@ export type {
     AISettings,
     ChatInput,
     ChatResult,
+    Device,
     I18nInfo,
     Info,
     SaveSettingsInput,

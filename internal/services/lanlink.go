@@ -1,0 +1,260 @@
+package services
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/klphp/lanlink/internal/clipboard"
+	"github.com/klphp/lanlink/internal/discovery"
+	"github.com/klphp/lanlink/internal/pair"
+	"github.com/klphp/lanlink/internal/settings"
+	"github.com/klphp/lanlink/internal/transfer"
+)
+
+// 错误码统一走 err.<域>.<名字>：前端按前缀识别，文案不参与判断。
+var (
+	// ErrUnavailable 某层后端没起来（启动时初始化失败），该功能暂不可用。
+	ErrUnavailable = errors.New("err.lanlink.unavailable")
+	// ErrSettingsUnavailable 本机设置存储不可用。
+	ErrSettingsUnavailable = errors.New("err.settings.unavailable")
+	// ErrSettingsReadFailed 读设置失败（文件损坏或取值不合法）。
+	ErrSettingsReadFailed = errors.New("err.settings.readFailed")
+	// ErrSettingsUpdateFailed 写设置失败（取值不合法或写盘失败，原因里点名字段）。
+	ErrSettingsUpdateFailed = errors.New("err.settings.updateFailed")
+	// ErrDeviceNotPaired 目标设备不在配对记录里。
+	ErrDeviceNotPaired = errors.New("err.pair.notPaired")
+	// ErrClipboardNotFound 剪贴板条目不存在（或已被删掉）。
+	ErrClipboardNotFound = errors.New("err.clipboard.notFound")
+	// ErrClipboardDeleteFailed 删除剪贴板条目失败。
+	ErrClipboardDeleteFailed = errors.New("err.clipboard.deleteFailed")
+	// ErrClipboardClearFailed 清空剪贴板历史失败。
+	ErrClipboardClearFailed = errors.New("err.clipboard.clearFailed")
+	// ErrClipboardLockFailed 锁定 / 解锁剪贴板条目失败。
+	ErrClipboardLockFailed = errors.New("err.clipboard.lockFailed")
+	// ErrClipboardLimitFailed 把新的剪贴板条数上限应用到历史失败。
+	ErrClipboardLimitFailed = errors.New("err.clipboard.limitFailed")
+	// ErrSendFailed 发送文件失败（具体原因由 transfer 带回）。
+	ErrSendFailed = errors.New("err.transfer.sendFailed")
+)
+
+// Device 界面看的一台设备：发现层的在线状态 + 配对记录的状态合并成一条。
+type Device struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Addr     string    `json:"addr"`
+	Online   bool      `json:"online"`
+	Paired   bool      `json:"paired"`
+	LastSeen time.Time `json:"lastSeen"`
+}
+
+// LanlinkService 后端四层（设置 / 发现 / 剪贴板 / 发送文件）给前端的门面。
+//
+// 只持有 main 已经构造好的同一批实例，方法都是转调 —— 不在这里另开第二个
+// Store，也不直接读写 JSON 文件，否则界面和后台会各持一份状态。
+type LanlinkService struct {
+	settings *settings.Store
+	disc     *discovery.Discovery
+	clip     *clipboard.Store
+	syncer   *clipboard.Syncer
+	sender   *transfer.Sender
+	peers    *pair.Peers
+}
+
+// NewLanlinkService 构造门面。各参数允许为 nil（对应功能在启动时没起来），
+// 调用该功能的方法会返回 err.lanlink.unavailable。
+func NewLanlinkService(
+	st *settings.Store,
+	disc *discovery.Discovery,
+	clip *clipboard.Store,
+	syncer *clipboard.Syncer,
+	sender *transfer.Sender,
+	peers *pair.Peers,
+) *LanlinkService {
+	return &LanlinkService{
+		settings: st,
+		disc:     disc,
+		clip:     clip,
+		syncer:   syncer,
+		sender:   sender,
+		peers:    peers,
+	}
+}
+
+// GetSettings 读本机设置（走 settings.Store，文件坏了由它报错，不重置）。
+func (s *LanlinkService) GetSettings() (settings.Settings, error) {
+	if s == nil || s.settings == nil {
+		return settings.Default(), ErrSettingsUnavailable
+	}
+	v, err := s.settings.Get()
+	if err != nil {
+		return v, fmt.Errorf("%w: %w", ErrSettingsReadFailed, err)
+	}
+	return v, nil
+}
+
+// UpdateSettings 整体保存本机设置。取值校验由后端做（前端不重复校验），
+// 校验失败时错误里点名是哪个字段。
+//
+// 剪贴板上限改了就同步给正在跑的剪贴板历史：否则要重启才生效。
+func (s *LanlinkService) UpdateSettings(v settings.Settings) error {
+	if s == nil || s.settings == nil {
+		return ErrSettingsUnavailable
+	}
+	if err := s.settings.Set(v); err != nil {
+		return fmt.Errorf("%w: %w", ErrSettingsUpdateFailed, err)
+	}
+	if s.clip != nil {
+		if err := s.clip.SetLimit(v.ClipboardLimit); err != nil {
+			return fmt.Errorf("%w: %w", ErrClipboardLimitFailed, err)
+		}
+	}
+	return nil
+}
+
+// ListDevices 列出设备：发现层看到的（在线/离线），加上已配对但当前没被
+// 发现到的（标成离线）。同一 ID 只出一条。
+func (s *LanlinkService) ListDevices() []Device {
+	out := make([]Device, 0)
+	if s == nil {
+		return out
+	}
+	seen := make(map[string]bool)
+	if s.disc != nil {
+		for _, p := range s.disc.List() {
+			seen[p.ID] = true
+			out = append(out, Device{
+				ID:       p.ID,
+				Name:     p.Name,
+				Addr:     discoveryAddr(p),
+				Online:   p.Online,
+				Paired:   s.peers != nil && s.peers.IsPaired(p.ID),
+				LastSeen: p.LastSeen,
+			})
+		}
+	}
+	if s.peers != nil {
+		for _, p := range s.peers.List() {
+			if seen[p.ID] {
+				continue
+			}
+			out = append(out, Device{
+				ID:     p.ID,
+				Name:   p.Name,
+				Addr:   p.Addr,
+				Online: false,
+				Paired: true,
+			})
+		}
+	}
+	// 在线的排前面，其次按名字、ID 稳定排序。
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Online != out[j].Online {
+			return out[i].Online
+		}
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// discoveryAddr 发现层的地址拼成 host:port；端口未知时只给地址。
+func discoveryAddr(p discovery.Peer) string {
+	if p.Addr == "" {
+		return ""
+	}
+	if p.Port <= 0 {
+		return p.Addr
+	}
+	return net.JoinHostPort(p.Addr, strconv.Itoa(p.Port))
+}
+
+// ListClipboard 列出剪贴板历史（最新在前，返回拷贝）。
+func (s *LanlinkService) ListClipboard() []clipboard.Entry {
+	if s == nil || s.clip == nil {
+		return []clipboard.Entry{}
+	}
+	return s.clip.List()
+}
+
+// RemoveClipboard 本机删除一条。删不掉（不存在）返回 err.clipboard.notFound。
+// 删完只广播一条删除通知，对端按规则会忽略（删除只有本机可做）。
+func (s *LanlinkService) RemoveClipboard(id string) error {
+	if s == nil || s.clip == nil {
+		return ErrUnavailable
+	}
+	id = strings.TrimSpace(id)
+	ok, err := s.clip.Delete(id)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrClipboardDeleteFailed, err)
+	}
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrClipboardNotFound, id)
+	}
+	if s.syncer != nil {
+		s.syncer.PublishDelete(context.Background(), id)
+	}
+	return nil
+}
+
+// ClearClipboard 本机清空未锁定的条目（锁定条目保留，既有语义不变）。
+func (s *LanlinkService) ClearClipboard() error {
+	if s == nil || s.clip == nil {
+		return ErrUnavailable
+	}
+	if _, err := s.clip.Clear(); err != nil {
+		return fmt.Errorf("%w: %w", ErrClipboardClearFailed, err)
+	}
+	return nil
+}
+
+// SetClipboardLocked 本机锁定 / 解锁一条，并把状态变化广播给已配对设备。
+func (s *LanlinkService) SetClipboardLocked(id string, locked bool) error {
+	if s == nil || s.clip == nil {
+		return ErrUnavailable
+	}
+	id = strings.TrimSpace(id)
+	if err := s.clip.SetLocked(id, locked); err != nil {
+		return fmt.Errorf("%w: %w", ErrClipboardLockFailed, err)
+	}
+	if s.syncer != nil {
+		s.syncer.PublishLock(context.Background(), id, locked)
+	}
+	return nil
+}
+
+// SendFile 把一个或多个本地文件发给已配对设备 deviceID。
+//
+// 返回的 transferID 是这次发送的传输 id（多个文件用逗号连接）。整个发送
+// 同步执行：拿到返回值时已经发完或已经失败。未配对返回 err.pair.notPaired；
+// 对方操作权限为禁止时原样带回 err.transfer.permissionDenied。
+func (s *LanlinkService) SendFile(deviceID string, paths []string) (string, error) {
+	if s == nil || s.sender == nil || s.peers == nil {
+		return "", ErrUnavailable
+	}
+	id := strings.TrimSpace(deviceID)
+	peer, ok := s.peers.Get(id)
+	if !ok {
+		return "", fmt.Errorf("%w: %s", ErrDeviceNotPaired, id)
+	}
+	if len(paths) == 0 {
+		return "", fmt.Errorf("%w：没有选择文件", ErrSendFailed)
+	}
+	ids := make([]string, 0, len(paths))
+	for _, p := range paths {
+		tid, err := s.sender.SendFile(context.Background(), peer, p)
+		if err != nil {
+			// 原因原样带回：对端明确拒绝时错误里带错误码与文案。
+			return "", err
+		}
+		ids = append(ids, tid)
+	}
+	return strings.Join(ids, ","), nil
+}

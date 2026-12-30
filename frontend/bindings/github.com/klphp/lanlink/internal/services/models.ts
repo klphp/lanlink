@@ -41,6 +41,18 @@ export interface ChatResult {
 }
 
 /**
+ * Device 界面看的一台设备：发现层的在线状态 + 配对记录的状态合并成一条。
+ */
+export interface Device {
+    "id": string;
+    "name": string;
+    "addr": string;
+    "online": boolean;
+    "paired": boolean;
+    "lastSeen": string;
+}
+
+/**
  * I18nInfo 前端初始化翻译用的配置快照。
  */
 export interface I18nInfo {

@@ -74,6 +74,15 @@ func main() {
 	// 设备表，对等关系，没有主机。本轮服务端口还没定（真实监听见下一轮），
 	// 所以暂时不对外广播，只做发现侧；设备 ID 首次启动生成后落盘复用。
 	discTransport := discovery.MDNSTransport(slog.Default())
+	// 下面几层是在嵌套分支里构造的（任何一层失败都不影响其余功能），
+	// 这里先把建好的实例记下来，application.New 时一次性交给前端服务门面。
+	var (
+		svcDisc   *discovery.Discovery
+		svcClip   *clipboard.Store
+		svcSyncer *clipboard.Syncer
+		svcPeers  *pair.Peers
+		svcSender *transfer.Sender
+	)
 	if deviceID, err := discovery.LoadOrCreateDeviceID(""); err != nil {
 		slog.Warn("设备 ID 不可用，局域网发现未启动（其余功能不受影响）", "err", err)
 	} else {
@@ -93,6 +102,7 @@ func main() {
 		}
 
 		disc := discovery.New(discTransport, discovery.Options{OwnID: deviceID})
+		svcDisc = disc
 		slog.Info("局域网发现已启动", "deviceId", deviceID, "service", discovery.ServiceName, "name", devName)
 		discCtx, discCancel := context.WithCancel(context.Background())
 		defer discCancel()
@@ -102,9 +112,17 @@ func main() {
 		// 身份与设备 ID 同一套落盘：device-id 复用发现层的那个文件，
 		// identity.json 存 Ed25519 密钥对（目录 0700、文件 0600），
 		// 配对记录在 peers.json。文件损坏时报错并保留原文件，通道不启动。
-		if ident, ierr := pair.LoadOrCreateIdentity(""); ierr != nil {
+		ident, ierr := pair.LoadOrCreateIdentity("")
+		var (
+			pstore *pair.Peers
+			perr   error
+		)
+		if ierr == nil {
+			pstore, perr = pair.OpenPeers("")
+		}
+		if ierr != nil {
 			slog.Warn("本机身份不可用，配对通道未启动（发现与其余功能不受影响）", "err", ierr)
-		} else if pstore, perr := pair.OpenPeers(""); perr != nil {
+		} else if perr != nil {
 			// 配对记录损坏时不覆盖原文件；通道不启动，免得带着空表跑
 			// 被当成「谁都没配对」。
 			slog.Warn("配对记录不可用，配对通道未启动（文件保持原样）", "err", perr)
@@ -114,6 +132,7 @@ func main() {
 			slog.Warn("配对通道启动失败（端口可能被占用）", "err", serr)
 		} else {
 			defer pserver.Close()
+			svcPeers = pstore
 
 			// ── 剪贴板历史（后端层，本轮不接界面）──
 			//
@@ -130,7 +149,9 @@ func main() {
 				slog.Warn("剪贴板历史不可用（文件保持原样，不覆盖）", "err", cerr)
 			} else {
 				slog.Info("剪贴板历史", "path", clipStore.Path(), "limit", clipStore.Limit())
+				svcClip = clipStore
 				syncer := clipboard.NewSyncer(clipStore, ident, pstore, slog.Default())
+				svcSyncer = syncer
 				if settingsStore != nil {
 					clipStore.SetOpPermission(func() string {
 						if cur, gerr := settingsStore.Get(); gerr == nil {
@@ -177,6 +198,10 @@ func main() {
 				Logger: slog.Default(),
 			})
 			rcv.Register(pserver)
+			// 发送端（界面「发送文件」走它）：与接收端同一对身份与配对表。
+			svcSender = transfer.NewSender(ident, pstore, transfer.SenderOptions{
+				Logger: slog.Default(),
+			})
 			slog.Info("发送文件接收端已就绪", "op", transfer.OpSend)
 
 			// 发现层广播真实监听端口（TXT 仍带 id/name/ver）。
@@ -218,6 +243,9 @@ func main() {
 	// 和窗口管理器同一套做法。
 	updateSvc := &services.UpdateService{}
 
+	// 界面门面：直接拿 main 里已经构造好的四层实例（不另开第二份 Store）。
+	lanlinkSvc := services.NewLanlinkService(settingsStore, svcDisc, svcClip, svcSyncer, svcSender, svcPeers)
+
 	// ── AI ──
 	//
 	// 用户设置（密钥、选中的服务商）落在用户配置目录，不进 config/app.yaml：
@@ -253,8 +281,9 @@ func main() {
 			application.NewService(&services.WindowService{}), // 当前窗口控制
 			application.NewService(&window.ServiceProvider{}), // 多窗口管理
 			application.NewService(&services.AppService{Config: cfg, Server: srv}),
-			application.NewService(updateSvc), // 自更新（下面后置绑定 Manager）
-			application.NewService(aiSvc),     // AI（下面后置绑定 Manager 与 app）
+			application.NewService(updateSvc),  // 自更新（下面后置绑定 Manager）
+			application.NewService(aiSvc),      // AI（下面后置绑定 Manager 与 app）
+			application.NewService(lanlinkSvc), // Lanlink 领域（设置/设备/剪贴板/发送文件）
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
