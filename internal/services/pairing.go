@@ -79,9 +79,13 @@ func (s *LanlinkService) PairWith(code string, deviceID string) error {
 		if !ok || p.Addr == "" {
 			return fmt.Errorf("%w: %s", ErrDeviceNotFound, id)
 		}
-		addr = net.JoinHostPort(p.Addr, strconv.Itoa(pair.DefaultPairingPort))
+		port := pair.DefaultPairingPort
+		if p.PairPort > 0 {
+			port = p.PairPort // 对方配对端口绑不上时回退过，mDNS TXT 带过来了
+		}
+		addr = net.JoinHostPort(p.Addr, strconv.Itoa(port))
 	}
-	if _, err := pair.PairAt(context.Background(), addr, s.ident, s.peers, code, s.deviceName()); err != nil {
+	if _, err := pair.PairAtWithPort(context.Background(), addr, s.ident, s.peers, code, s.deviceName(), s.trustPort); err != nil {
 		return err
 	}
 	return nil

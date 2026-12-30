@@ -85,6 +85,8 @@ type LanlinkService struct {
 	pairing *pair.Pairing
 	// pairAddr 配对地址覆盖（测试用 host:port）：空则从发现层取 host。
 	pairAddr string
+	// trustPort 本机可信通道实际监听端口（随配对请求告诉对方；0 = 默认端口）。
+	trustPort int
 	// fallbackName 设置里 deviceName 留空时的本机显示名（启动时算好的 hostname）。
 	fallbackName string
 
@@ -112,6 +114,14 @@ func (s *LanlinkService) AttachAutoStart(fn func(enabled bool) error) {
 		return
 	}
 	s.autoStart = fn
+}
+
+// SetTrustPort 告诉服务本机可信通道实际监听端口（端口回退后与默认端口不同）。
+func (s *LanlinkService) SetTrustPort(port int) {
+	if s == nil {
+		return
+	}
+	s.trustPort = port
 }
 
 // AttachPairing 挂上配对所需的本机身份、配对服务端与回退显示名。
