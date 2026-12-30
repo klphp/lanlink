@@ -19,6 +19,7 @@ import (
 	"github.com/klphp/lanlink/internal/ai"
 	"github.com/klphp/lanlink/internal/api"
 	"github.com/klphp/lanlink/internal/config"
+	"github.com/klphp/lanlink/internal/discovery"
 	"github.com/klphp/lanlink/internal/platform"
 	"github.com/klphp/lanlink/internal/server"
 	"github.com/klphp/lanlink/internal/services"
@@ -62,6 +63,40 @@ func main() {
 			// 文件坏了不覆盖用户文件：读不到就带原因告警，用上一次可用值跑。
 			slog.Warn("本机设置读取失败，沿用上一次可用值（文件保持原样）", "err", err)
 		}
+	}
+
+	// ── 局域网发现（mDNS）──
+	//
+	// 只回答「同一局域网里现在有谁」：周期查询对方的 id/name/ver 并维护
+	// 设备表，对等关系，没有主机。本轮服务端口还没定（真实监听见下一轮），
+	// 所以暂时不对外广播，只做发现侧；设备 ID 首次启动生成后落盘复用。
+	discTransport := discovery.MDNSTransport(slog.Default())
+	if deviceID, err := discovery.LoadOrCreateDeviceID(""); err != nil {
+		slog.Warn("设备 ID 不可用，局域网发现未启动（其余功能不受影响）", "err", err)
+	} else {
+		// 设备名优先用本机设置里的 deviceName，留空时退回主机名。
+		devName := ""
+		if settingsStore != nil {
+			if s, err := settingsStore.Get(); err == nil {
+				devName = strings.TrimSpace(s.DeviceName)
+			}
+		}
+		if devName == "" {
+			if h, err := os.Hostname(); err == nil {
+				devName = h
+			} else {
+				devName = "lanlink"
+			}
+		}
+
+		disc := discovery.New(discTransport, discovery.Options{OwnID: deviceID})
+		slog.Info("局域网发现已启动", "deviceId", deviceID, "service", discovery.ServiceName, "name", devName)
+		// 服务端口本轮还没定（真实监听见下一轮）：mDNS 的 SRV 记录不能写 0 端口
+		// （第三方库直接拒绝，别人收到 0 端口也会丢弃），所以本轮只做查询侧，
+		// 不对外广播半个服务。下一轮起了监听端口再调 Advertise 注册自己。
+		discCtx, discCancel := context.WithCancel(context.Background())
+		defer discCancel()
+		go disc.Run(discCtx)
 	}
 
 	// ── 内嵌本地 HTTP 服务 ──
