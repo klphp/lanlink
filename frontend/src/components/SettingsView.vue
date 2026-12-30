@@ -11,6 +11,7 @@ import { setTheme, useTheme, type ThemeMode } from "../composables/useTheme";
 import { useI18n } from "../i18n";
 import LocalSettingsPanel from "./LocalSettingsPanel.vue";
 import DevicePairingPanel from "./DevicePairingPanel.vue";
+import SharedDirsPanel from "./SharedDirsPanel.vue";
 
 type AppInfo = {
   name: string;
@@ -148,6 +149,9 @@ async function installUpdate() {
 
     <!-- ── 设备与配对 ── -->
     <DevicePairingPanel />
+
+    <!-- ── 共享目录 ── -->
+    <SharedDirsPanel />
 
     <!-- ── 外观 ── -->
     <div class="rounded-lg border border-border bg-card p-6">

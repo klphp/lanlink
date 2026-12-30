@@ -84,6 +84,20 @@ export const zhCN: Record<string, string> = {
   "settings.pairing.confirmPair": "确认配对",
   "settings.pairing.cancel": "取消",
 
+  // ── 设置 · 共享目录 ──
+  "settings.shared.title": "共享目录",
+  "settings.shared.hint": "共享出来的目录，别的设备按这里选的权限访问。",
+  "settings.shared.refresh": "刷新",
+  "settings.shared.refreshing": "刷新中…",
+  "settings.shared.empty": "还没有共享任何目录。",
+  "settings.shared.remove": "移除",
+  "settings.shared.add": "添加",
+  "settings.shared.working": "处理中…",
+  "settings.shared.pathPlaceholder": "目录路径，以 ~/ 开头，例如 ~/Documents",
+  "settings.shared.access.ro": "只读",
+  "settings.shared.access.rw": "读写",
+  "settings.shared.access.modify": "可改",
+
   // ── 剪贴板历史窗口 ──
   "clipboard.stats": "共 {n} 条（已锁定 {m} 条，上限 {limit}）",
   "clipboard.clear": "清空",
@@ -157,6 +171,19 @@ export const zhCN: Record<string, string> = {
   "err.settings.unavailable": "本机设置暂时读不到，稍后再试。",
   "err.settings.readFailed": "读本机设置失败，设置文件可能损坏了。",
   "err.settings.updateFailed": "保存本机设置失败。",
+
+  "err.shared.unavailable": "共享目录服务还没准备好，稍后再试。",
+  "err.shared.listFailed": "读共享目录列表失败，共享配置可能损坏了。",
+  "err.shared.updateFailed": "共享目录没有保存成功。",
+  "err.shared.corrupt": "共享目录的配置文件损坏了，这次改动没有写入。",
+  "err.shared.badPath": "这个目录路径用不了：需要以 ~/ 开头，并且是已经存在的目录。",
+  "err.shared.badAccess": "权限取值不对，只能是只读、读写或可改。",
+  "err.shared.duplicate": "这个目录已经在共享列表里了。",
+  "err.shared.notShared": "这个目录不在共享列表里，可能已被移除，刷新一下再试。",
+  "err.shared.pathEscape": "这个路径指向了共享目录之外，已被拒绝。",
+  "err.shared.accessDenied": "这个共享目录的权限不允许这次操作。",
+  "err.shared.permissionDenied": "本机操作权限为禁止，这次共享请求被拒绝了。",
+  "err.shared.badRequest": "请求内容不完整，这次共享操作被拒绝了。",
 
   "about.title": "关于",
   "about.version": "版本",
