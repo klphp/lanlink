@@ -192,7 +192,6 @@ onMounted(load);
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0">
             <div class="text-sm font-medium">{{ t("settings.local.autoStart") }}</div>
-            <div class="text-xs text-muted-foreground">{{ t("settings.local.autoStartHint") }}</div>
           </div>
           <button
             type="button"

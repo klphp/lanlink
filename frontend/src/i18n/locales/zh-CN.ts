@@ -28,7 +28,6 @@ export const zhCN: Record<string, string> = {
 
   // ── 设置 · 外观 ──
   "settings.appearance": "外观",
-  "settings.appearanceHint": "跟随系统时，系统切换深浅色会实时生效。",
   "settings.theme.system": "跟随系统",
   "settings.theme.light": "亮色",
   "settings.theme.dark": "暗色",
@@ -48,7 +47,6 @@ export const zhCN: Record<string, string> = {
   "settings.local.denyBanner": "操作权限为禁止：其它设备的设置修改一律拒绝",
   "settings.general.title": "常规",
   "settings.local.autoStart": "开机自启动",
-  "settings.local.autoStartHint": "登录系统后自动启动 LanLink（托盘常驻）。",
   "settings.local.deviceName": "本机名称",
   "settings.local.deviceNameEmpty": "未填写（用系统名称）",
   "settings.local.receiveDir": "接收文件的保存位置",

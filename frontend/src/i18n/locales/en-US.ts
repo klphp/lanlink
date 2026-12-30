@@ -20,8 +20,6 @@ export const enUS: Record<string, string> = {
   "titlebar.close": "Close",
 
   "settings.appearance": "Appearance",
-  "settings.appearanceHint":
-    "When following the system, dark/light switches apply immediately.",
   "settings.theme.system": "System",
   "settings.theme.light": "Light",
   "settings.theme.dark": "Dark",
@@ -40,7 +38,6 @@ export const enUS: Record<string, string> = {
   "settings.local.denyBanner": "Operations are denied: all settings changes from other devices are rejected",
   "settings.general.title": "General",
   "settings.local.autoStart": "Start on login",
-  "settings.local.autoStartHint": "Start LanLink automatically after you sign in (stays in the tray).",
   "settings.local.deviceName": "Device name",
   "settings.local.deviceNameEmpty": "Not set (uses the system name)",
   "settings.local.receiveDir": "Where received files are saved",

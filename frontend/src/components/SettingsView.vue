@@ -159,10 +159,7 @@ async function installUpdate() {
 
     <!-- ── 外观 ── -->
     <div class="rounded-lg border border-border bg-card p-6">
-      <h2 class="mb-1 text-sm font-semibold">{{ t("settings.appearance") }}</h2>
-      <p class="mb-3 text-xs text-muted-foreground">
-        {{ t("settings.appearanceHint") }}
-      </p>
+      <h2 class="mb-3 text-sm font-semibold">{{ t("settings.appearance") }}</h2>
       <div class="flex gap-2">
         <button
           v-for="opt in themeOptions"
