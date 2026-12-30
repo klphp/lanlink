@@ -10,7 +10,7 @@ machines on the same LAN.
 ## What it does
 
 - **Device discovery** on the local network (mDNS), one-time pairing per device
-- **File sending** — pick a device, pick files (multi-select), done; no confirm dialog
+- **File transfer** — select a target device and one or more files; the transfer starts immediately without a confirmation dialog
 - **Shared folders** — each device shares its own directories (read / read-write / full)
 - **Clipboard history** — all paired devices can view and delete entries, 99 entries by default,
   locked entries are never evicted
@@ -19,24 +19,24 @@ machines on the same LAN.
 - **MCP interface** (stdio + local HTTP) — structured `exec`, `fs.*`, `ui.tree`,
   `screenshot_*`, `node.list`, `job.*` tools, all addressed by a `node` parameter
 
-## Permissions: two switches per device
+## Permissions
 
-Each device has two switches of its own, and only that device can change them.
+Access control is configured per device and is local to that device: only the device itself can change its rules. Two settings define the model.
 
-- **Operation permission**: Allow / Deny. The master switch.
-  - Allow: paired devices may send it files, take screenshots, control its keyboard and mouse, and change its settings.
-  - Deny: all of the above are refused.
-- **Settings permission**: Own / Follow.
-  - Own: only this device can change its settings.
-  - Follow: paired devices may change its settings remotely, but only while its operation permission is Allow.
+| Setting | Values | Default | Scope |
+| --- | --- | --- | --- |
+| Operation permission | Allow / Deny | Allow | Master switch for every inbound request: file transfer, shared-folder access, screen capture, keyboard and mouse control, and settings changes |
+| Settings permission | Own / Follow | Own | Whether other devices may modify this device's settings |
 
-In practice that is three cases:
+The effective behaviour is determined by the combination of both:
 
-- Allow + Own: normal use. Others can operate this device; settings stay under local control.
-- Allow + Follow: fully handed over. Others can both operate it and change its settings.
-- Deny: nothing remote gets through, not even settings changes (Follow or not).
+| Operation | Settings | Behaviour |
+| --- | --- | --- |
+| Allow | Own | Remote operations are accepted; settings changes are accepted from this device only. |
+| Allow | Follow | Remote operations are accepted, and other devices may modify this device's settings. |
+| Deny | Own or Follow | All remote requests are rejected, including settings changes submitted under Follow. |
 
-There is no host or master: any device can operate any other, nothing needs to be elected.
+Devices are peers: no host, no coordinator, and no election. Any device can initiate an operation against any other device.
 
 ## Status
 
