@@ -17,7 +17,7 @@ import (
 
 // 图标由 tools/gentrayicons 生成后提交在 icons/ 下。
 //
-//go:embed icons/*.png
+//go:embed icons/*.png icons/win/*.png
 var iconFS embed.FS
 
 // State 是托盘四态（对应原型 ⑤）。
@@ -46,9 +46,18 @@ func (s State) Tooltip() string {
 	}
 }
 
-// IconBytes 返回状态对应的 PNG 字节（找不到就返回错误，不静默给空图标）。
+// IconBytes 返回状态对应的 PNG 字节（按当前平台选套：macOS 模板图，其它平台白/深描边）。
 func IconBytes(s State) ([]byte, error) {
+	return IconBytesFor(s, !isMac())
+}
+
+// IconBytesFor 返回指定风格的图标字节：windows=true 用 icons/win/（白色主体 + 深色描边），
+// false 用 icons/（纯黑模板图）。icon 缺失返回错误，不静默给空图标。
+func IconBytesFor(s State, windows bool) ([]byte, error) {
 	path := fmt.Sprintf("icons/%s.png", s)
+	if windows {
+		path = fmt.Sprintf("icons/win/%s.png", s)
+	}
 	b, err := iconFS.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("托盘图标 %s 缺失：%w", path, err)
@@ -110,17 +119,21 @@ func (t *Tray) Refresh(m Model) {
 
 // applyState 调用方持锁。
 func (t *Tray) applyState(s State) error {
-	b, err := IconBytes(s)
-	if err != nil {
-		return err
-	}
 	if t.raw == nil {
 		return fmt.Errorf("托盘尚未创建")
 	}
-	// macOS 菜单栏用模板图（单色自动反相）；其它平台用普通图标。
+	// macOS 菜单栏用模板图（单色自动反相）；其它平台用普通图标（白主体 + 深描边，深色任务栏也看得清）。
 	if isMac() {
+		b, err := IconBytesFor(s, false)
+		if err != nil {
+			return err
+		}
 		t.raw.SetTemplateIcon(b)
 	} else {
+		b, err := IconBytesFor(s, true)
+		if err != nil {
+			return err
+		}
 		t.raw.SetIcon(b)
 	}
 	t.raw.SetTooltip(s.Tooltip())
