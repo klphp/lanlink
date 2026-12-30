@@ -9,6 +9,7 @@ import { computed, onMounted, ref } from "vue";
 import { Check, Loader2, Download, AlertCircle, CheckCircle2, Languages } from "@lucide/vue";
 import { setTheme, useTheme, type ThemeMode } from "../composables/useTheme";
 import { useI18n } from "../i18n";
+import LocalSettingsPanel from "./LocalSettingsPanel.vue";
 
 type AppInfo = {
   name: string;
@@ -141,6 +142,9 @@ async function installUpdate() {
 
 <template>
   <div class="mx-auto max-w-md space-y-4 p-6">
+    <!-- ── 本机设置 ── -->
+    <LocalSettingsPanel />
+
     <!-- ── 外观 ── -->
     <div class="rounded-lg border border-border bg-card p-6">
       <h2 class="mb-1 text-sm font-semibold">{{ t("settings.appearance") }}</h2>

@@ -1,0 +1,275 @@
+<script setup lang="ts">
+/**
+ * 本机设置面板（设置窗口顶部两块：只能在本机改的权限 + 常规）。
+ *
+ * 数据走 LanlinkService.GetSettings / UpdateSettings（整体读写）：只改本页面
+ * 涉及的字段，其余字段原样回传，别把别处的设置抹掉。取值校验归后端，前端
+ * 不重复校验，失败时把后端原文显示出来。
+ */
+import { computed, onMounted, ref } from "vue";
+import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
+import type { Settings } from "../../bindings/github.com/klphp/lanlink/internal/settings/models.js";
+import { useI18n } from "../i18n";
+
+const { t, tErr } = useI18n();
+
+const settings = ref<Settings | null>(null);
+const loading = ref(true);
+const saving = ref(false);
+const errorMsg = ref("");
+
+const configModes = ["local", "follow"] as const;
+const opPermissions = ["allow", "deny"] as const;
+
+const configMode = computed(() => settings.value?.configMode ?? "local");
+const opPermission = computed(() => settings.value?.opPermission ?? "allow");
+
+function showError(e: unknown) {
+  errorMsg.value = tErr(e);
+}
+
+async function load() {
+  loading.value = true;
+  try {
+    settings.value = await LanlinkService.GetSettings();
+  } catch (e) {
+    showError(e);
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function save() {
+  if (!settings.value || saving.value) return;
+  saving.value = true;
+  errorMsg.value = "";
+  try {
+    await LanlinkService.UpdateSettings(settings.value);
+  } catch (e) {
+    showError(e);
+    await load();
+  } finally {
+    saving.value = false;
+  }
+}
+
+function setConfigMode(mode: string) {
+  if (!settings.value || settings.value.configMode === mode) return;
+  settings.value = { ...settings.value, configMode: mode };
+  void save();
+}
+
+function setOpPermission(mode: string) {
+  if (!settings.value || settings.value.opPermission === mode) return;
+  settings.value = { ...settings.value, opPermission: mode };
+  void save();
+}
+
+function toggleAutoStart() {
+  if (!settings.value) return;
+  settings.value = { ...settings.value, autoStart: !settings.value.autoStart };
+  void save();
+}
+
+const editingName = ref(false);
+const nameDraft = ref("");
+const editingDir = ref(false);
+const dirDraft = ref("");
+
+function startEditName() {
+  nameDraft.value = settings.value?.deviceName ?? "";
+  editingName.value = true;
+}
+
+async function commitName() {
+  if (!settings.value || !editingName.value) return;
+  editingName.value = false;
+  const next = nameDraft.value.trim();
+  if (next === settings.value.deviceName) return;
+  settings.value = { ...settings.value, deviceName: next };
+  await save();
+}
+
+function startEditDir() {
+  dirDraft.value = settings.value?.receiveDir ?? "";
+  editingDir.value = true;
+}
+
+async function commitDir() {
+  if (!settings.value || !editingDir.value) return;
+  editingDir.value = false;
+  const next = dirDraft.value.trim();
+  if (!next || next === settings.value.receiveDir) return;
+  settings.value = { ...settings.value, receiveDir: next };
+  await save();
+}
+
+onMounted(load);
+</script>
+
+<template>
+  <div class="space-y-4">
+    <!-- 顶部：只能在本机修改的两项 -->
+    <div class="rounded-lg border border-border bg-card p-6">
+      <div class="mb-3 flex flex-wrap items-baseline gap-2">
+        <h2 class="text-sm font-semibold">{{ t("settings.local.title") }}</h2>
+        <span class="text-xs text-muted-foreground">{{ t("settings.local.onlyHere") }}</span>
+      </div>
+
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="text-sm font-medium">{{ t("settings.local.configMode") }}</div>
+            <div class="text-xs text-muted-foreground">{{ t("settings.local.configModeHint") }}</div>
+          </div>
+          <div class="inline-flex shrink-0 rounded-md border border-border p-0.5">
+            <button
+              v-for="m in configModes"
+              :key="m"
+              type="button"
+              class="whitespace-nowrap rounded px-3 py-1 text-xs transition-colors"
+              :class="
+                configMode === m
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+              "
+              :disabled="loading || saving || !settings"
+              @click="setConfigMode(m)"
+            >
+              {{ t(`settings.local.configMode.${m}`) }}
+            </button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="text-sm font-medium">{{ t("settings.local.opPermission") }}</div>
+            <div class="text-xs text-muted-foreground">{{ t("settings.local.opPermissionHint") }}</div>
+          </div>
+          <div class="inline-flex shrink-0 rounded-md border border-border p-0.5">
+            <button
+              v-for="p in opPermissions"
+              :key="p"
+              type="button"
+              class="whitespace-nowrap rounded px-3 py-1 text-xs transition-colors"
+              :class="
+                opPermission === p
+                  ? 'bg-primary text-primary-foreground'
+                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+              "
+              :disabled="loading || saving || !settings"
+              @click="setOpPermission(p)"
+            >
+              {{ t(`settings.local.opPermission.${p}`) }}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 两条提示各自独立显示，同时成立时都显示 -->
+    <div
+      v-if="configMode === 'follow'"
+      class="flex items-start gap-2 rounded-md border border-blue-500/40 bg-blue-500/10 px-3 py-2 text-xs text-blue-600 dark:text-blue-400"
+    >
+      <span class="mt-0.5 shrink-0">●</span>
+      <span class="min-w-0">{{ t("settings.local.followBanner") }}</span>
+    </div>
+    <div
+      v-if="opPermission === 'deny'"
+      class="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+    >
+      <span class="mt-0.5 shrink-0">●</span>
+      <span class="min-w-0">{{ t("settings.local.denyBanner") }}</span>
+    </div>
+
+    <!-- 常规 -->
+    <div class="rounded-lg border border-border bg-card p-6">
+      <h2 class="mb-3 text-sm font-semibold">{{ t("settings.general.title") }}</h2>
+
+      <div class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="text-sm font-medium">{{ t("settings.local.autoStart") }}</div>
+            <div class="text-xs text-muted-foreground">{{ t("settings.local.autoStartHint") }}</div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="settings?.autoStart ?? false"
+            class="relative h-5 w-9 shrink-0 rounded-full transition-colors"
+            :class="settings?.autoStart ? 'bg-primary' : 'bg-muted'"
+            :disabled="loading || saving || !settings"
+            @click="toggleAutoStart"
+          >
+            <span
+              class="absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all"
+              :class="settings?.autoStart ? 'left-[18px]' : 'left-0.5'"
+            />
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-medium">{{ t("settings.local.deviceName") }}</div>
+            <input
+              v-if="editingName"
+              v-model="nameDraft"
+              type="text"
+              class="mt-1 w-full rounded-md border border-border bg-background px-2 py-1 text-xs"
+              :placeholder="t('settings.local.deviceName')"
+              @keydown.enter="commitName"
+              @keydown.esc="editingName = false"
+              @blur="commitName"
+            />
+            <div v-else class="truncate text-xs text-muted-foreground">
+              {{ settings?.deviceName || t("settings.local.deviceNameEmpty") }}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+            :disabled="loading || saving || !settings"
+            @click="startEditName"
+          >
+            {{ t("settings.local.edit") }}
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-medium">{{ t("settings.local.receiveDir") }}</div>
+            <input
+              v-if="editingDir"
+              v-model="dirDraft"
+              type="text"
+              class="mt-1 w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
+              :placeholder="t('settings.local.receiveDirPlaceholder')"
+              @keydown.enter="commitDir"
+              @keydown.esc="editingDir = false"
+              @blur="commitDir"
+            />
+            <div v-else class="truncate font-mono text-xs text-muted-foreground">
+              {{ settings?.receiveDir || "—" }}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+            :disabled="loading || saving || !settings"
+            @click="startEditDir"
+          >
+            {{ t("settings.local.change") }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="errorMsg"
+      class="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs"
+    >
+      <span class="select-text break-all">{{ errorMsg }}</span>
+    </div>
+  </div>
+</template>
