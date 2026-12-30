@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -65,9 +66,9 @@ type Settings struct {
 	ClipboardLimit int `json:"clipboardLimit"`
 	// DeviceName 设备显示名；留空时运行期用主机名，这里不写死。
 	DeviceName string `json:"deviceName"`
-	// ReceiveDir 接收文件目录，约定 ~/ 开头（存相对写法，不存绝对路径）。
+	// ReceiveDir 接收文件目录：家目录内用 ~/ 开头写法，家目录外为本机绝对路径。
 	ReceiveDir string `json:"receiveDir"`
-	// ScreenshotDir 截屏保存目录，同样 ~/ 开头。
+	// ScreenshotDir 截屏保存目录：同样 ~/ 开头写法或本机绝对路径。
 	ScreenshotDir string `json:"screenshotDir"`
 	// ScreenshotFormat 截屏格式：png（默认）/ jpeg。
 	ScreenshotFormat string `json:"screenshotFormat"`
@@ -76,17 +77,45 @@ type Settings struct {
 }
 
 // Default 默认值。文件或键不存在时用它填充。
+//
+// screenshotDir 按运行平台给默认值：Windows 用 ~/Pictures/lanlink/screenshots，
+// 其它平台用 ~/Library/Application Support/lanlink/screenshots。
 func Default() Settings {
 	return Settings{
 		ConfigMode:       ConfigModeLocal,
 		OpPermission:     OpPermissionAllow,
 		ClipboardLimit:   99,
 		DeviceName:       "",
-		ReceiveDir:       "~/Downloads/LanLink",
-		ScreenshotDir:    "~/Library/Application Support/lanlink/screenshots",
+		ReceiveDir:       DefaultReceiveDir,
+		ScreenshotDir:    DefaultScreenshotDir(),
 		ScreenshotFormat: FormatPNG,
 		AutoStart:        false,
 	}
+}
+
+// 默认目录（家目录内写法）。
+const (
+	DefaultReceiveDir = "~/Downloads/LanLink"
+
+	darwinScreenshotDir  = "~/Library/Application Support/lanlink/screenshots"
+	windowsScreenshotDir = "~/Pictures/lanlink/screenshots"
+)
+
+// DefaultScreenshotDir 按运行平台返回默认截屏目录。
+func DefaultScreenshotDir() string { return defaultScreenshotDir(runtime.GOOS) }
+
+func defaultScreenshotDir(goos string) string {
+	if goos == "windows" {
+		return windowsScreenshotDir
+	}
+	return darwinScreenshotDir
+}
+
+// isLegacyMacScreenshotDir 判断值是不是旧版本在 Windows 上写进去的 mac 路径
+// （~/Library/Application Support/lanlink/screenshots）。
+func isLegacyMacScreenshotDir(goos, v string) bool {
+	return goos == "windows" &&
+		strings.Contains(filepath.ToSlash(v), "Library/Application Support/lanlink")
 }
 
 // knownKeys 已知字段表。不在表里的键读进来存 extras、写回去原样带上。
@@ -222,26 +251,25 @@ func validate(s *Settings) error {
 		return fmt.Errorf("字段 screenshotFormat 的值不合法：%q（只能是 %s 或 %s）",
 			s.ScreenshotFormat, FormatPNG, FormatJPEG)
 	}
-	if err := checkTildePath("receiveDir", s.ReceiveDir); err != nil {
+	if err := checkDirPath("receiveDir", s.ReceiveDir); err != nil {
 		return err
 	}
-	if err := checkTildePath("screenshotDir", s.ScreenshotDir); err != nil {
+	if err := checkDirPath("screenshotDir", s.ScreenshotDir); err != nil {
 		return err
 	}
 	return nil
 }
 
-// checkTildePath 目录字段约定用 ~/ 开头存：文件里不落本机绝对路径
-// （设置文件可能被用户贴出来求助，绝对路径等于顺带暴露本机用户名与目录结构）。
-// 空串表示未设置，允许。
-func checkTildePath(field, v string) error {
+// checkDirPath 目录字段接受 ~/ 开头写法（家目录内）或本机绝对路径（家目录外，
+// 如 Windows 的 E:\shared、macOS 的 /Volumes/...）。空串表示未设置，允许。
+func checkDirPath(field, v string) error {
 	if v == "" {
 		return nil
 	}
-	if !strings.HasPrefix(v, "~/") {
-		return fmt.Errorf("字段 %s 的值不合法：%q（必须以 ~/ 开头，不存绝对路径）", field, v)
+	if strings.HasPrefix(v, "~/") || filepath.IsAbs(v) {
+		return nil
 	}
-	return nil
+	return fmt.Errorf("字段 %s 的值不合法：%q（必须以 ~/ 开头或是绝对路径）", field, v)
 }
 
 // encode 序列化：已知字段按当前值写，未知字段原文带回。
@@ -297,6 +325,9 @@ type Store struct {
 	mu   sync.Mutex
 	path string
 
+	// goos 运行平台覆盖（测试用）；空 = runtime.GOOS。
+	goos string
+
 	// 内存中的当前值（上一次成功读到的值，或默认值）。
 	cur    Settings
 	extras map[string]json.RawMessage
@@ -321,6 +352,7 @@ func New(dir string) (*Store, error) {
 	}
 	return &Store{
 		path:   filepath.Join(dir, fileName),
+		goos:   runtime.GOOS,
 		cur:    Default(),
 		extras: map[string]json.RawMessage{},
 	}, nil
@@ -421,6 +453,14 @@ func (s *Store) refreshLocked() error {
 	s.haveFile = true
 	s.modTime = info.ModTime()
 	s.size = info.Size()
+	// Windows 上旧版本写进去的 mac 路径（~/Library/Application Support/...）
+	// 回落本平台默认并写回；用户自己设过的其它值不动。
+	if isLegacyMacScreenshotDir(s.goos, s.cur.ScreenshotDir) {
+		s.cur.ScreenshotDir = defaultScreenshotDir(s.goos)
+		if werr := s.writeLocked(s.cur, cloneExtras(s.extras)); werr != nil {
+			return fmt.Errorf("把旧截屏目录改成本平台默认失败：%w", werr)
+		}
+	}
 	return nil
 }
 

@@ -49,7 +49,6 @@ export const zhCN: Record<string, string> = {
   "settings.local.deviceName": "本机名称",
   "settings.local.deviceNameEmpty": "未填写（用系统名称）",
   "settings.local.receiveDir": "接收文件的保存位置",
-  "settings.local.receiveDirPlaceholder": "以 ~/ 开头，例如 ~/Downloads/LanLink",
   "settings.local.edit": "更改",
   "settings.local.change": "更改",
 
@@ -187,7 +186,7 @@ export const zhCN: Record<string, string> = {
   "err.shared.listFailed": "读共享目录列表失败，共享配置可能损坏了。",
   "err.shared.updateFailed": "共享目录没有保存成功。",
   "err.shared.corrupt": "共享目录的配置文件损坏了，这次改动没有写入。",
-  "err.shared.badPath": "这个目录路径用不了：需要以 ~/ 开头，并且是已经存在的目录。",
+  "err.shared.badPath": "这个目录路径用不了：需要是已存在的目录（~/ 开头或绝对路径）。",
   "err.shared.badAccess": "权限取值不对，只能是只读、读写或可改。",
   "err.shared.duplicate": "这个目录已经在共享列表里了。",
   "err.shared.notShared": "这个目录不在共享列表里，可能已被移除，刷新一下再试。",
@@ -195,7 +194,6 @@ export const zhCN: Record<string, string> = {
   "err.shared.accessDenied": "这个共享目录的权限不允许这次操作。",
   "err.shared.permissionDenied": "本机操作权限为禁止，这次共享请求被拒绝了。",
   "err.shared.badRequest": "请求内容不完整，这次共享操作被拒绝了。",
-  "err.shared.outsideHome": "只能共享家目录下的目录。",
   "err.shared.pickFailed": "打开目录选择框失败了，稍后再试。",
 
   "err.mcp.startFailed": "MCP 接口没能启动，端口可能被占用了。",

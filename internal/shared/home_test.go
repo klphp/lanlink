@@ -32,19 +32,34 @@ func TestToHomePath(t *testing.T) {
 	}
 }
 
-func TestToHomePathOutsideHome(t *testing.T) {
+// 家目录之外的目录不再报错：原样返回清理后的绝对路径（共享目录允许家目录外）。
+func TestToHomePathOutsideHomeKeepsAbsolute(t *testing.T) {
 	home := "/Users/example"
-	for _, in := range []string{"/tmp/foo", "/Volumes/Data/Projects", "/Users/example2/x", "/Users/example/../other"} {
-		t.Run(in, func(t *testing.T) {
-			if _, err := ToHomePathWithHome(in, home); !errors.Is(err, ErrOutsideHome) {
-				t.Fatalf("ToHomePath(%q) 应返回 ErrOutsideHome，得到 %v", in, err)
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"/tmp/foo", "/tmp/foo"},
+		{"/Volumes/Data/Projects", "/Volumes/Data/Projects"},
+		{"/Users/example2/x", "/Users/example2/x"},
+		{"/Users/example/../other", "/Users/other"},
+		{"/tmp/foo/", "/tmp/foo"},
+	}
+	for _, c := range cases {
+		t.Run(c.in, func(t *testing.T) {
+			got, err := ToHomePathWithHome(c.in, home)
+			if err != nil {
+				t.Fatalf("ToHomePath(%q) 报错: %v", c.in, err)
+			}
+			if got != c.want {
+				t.Fatalf("ToHomePath(%q) = %q, 期望 %q", c.in, got, c.want)
 			}
 		})
 	}
 }
 
 func TestToHomePathNotAbsolute(t *testing.T) {
-	if _, err := ToHomePathWithHome("Documents", "/Users/example"); !errors.Is(err, ErrOutsideHome) {
-		t.Fatalf("相对路径应返回 ErrOutsideHome，得到 %v", err)
+	if _, err := ToHomePathWithHome("Documents", "/Users/example"); !errors.Is(err, ErrBadPath) {
+		t.Fatalf("相对路径应返回 ErrBadPath，得到 %v", err)
 	}
 }

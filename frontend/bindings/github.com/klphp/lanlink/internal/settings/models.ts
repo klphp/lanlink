@@ -29,12 +29,12 @@ export interface Settings {
     "deviceName": string;
 
     /**
-     * ReceiveDir 接收文件目录，约定 ~/ 开头（存相对写法，不存绝对路径）。
+     * ReceiveDir 接收文件目录：家目录内用 ~/ 开头写法，家目录外为本机绝对路径。
      */
     "receiveDir": string;
 
     /**
-     * ScreenshotDir 截屏保存目录，同样 ~/ 开头。
+     * ScreenshotDir 截屏保存目录：同样 ~/ 开头写法或本机绝对路径。
      */
     "screenshotDir": string;
 

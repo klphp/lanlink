@@ -96,7 +96,7 @@ func TestAddValidation(t *testing.T) {
 		want   error
 		field  string
 	}{
-		{"绝对路径", filepath.Join(home, "Docs"), AccessRO, ErrBadPath, "~/"},
+		{"相对路径", "Docs/a", AccessRO, ErrBadPath, "~/"},
 		{"空路径", "  ", AccessRO, ErrBadPath, "空"},
 		{"目录不存在", "~/nope/none", AccessRO, ErrBadPath, "~/nope/none"},
 		{"不是目录", "~/file.txt", AccessRO, ErrBadPath, "不是目录"},
@@ -623,5 +623,79 @@ func TestLoopbackDeny(t *testing.T) {
 	}
 	if err := cli.Remove(ctx, peer, root, "x.txt"); !isDenied(err) {
 		t.Fatalf("deny 时 share.delete 应回 err.shared.permissionDenied，得到 %v", err)
+	}
+}
+
+// 家目录外的绝对路径可以入库（共享目录允许家目录外）。
+func TestAddOutsideHomeAbsolute(t *testing.T) {
+	s, home := newStore(t)
+	outer := filepath.Join(t.TempDir(), "shared-outer")
+	if err := os.MkdirAll(outer, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(outer, AccessRO); err != nil {
+		t.Fatalf("家目录外绝对路径应可入库，得到 %v", err)
+	}
+	list, err := s.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Path != outer {
+		t.Fatalf("应原样保存绝对路径，得到 %+v", list)
+	}
+	// 同一个目录的 ~/ 写法（家目录内）不重复
+	inner := filepath.Join(home, "Docs")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(inner, AccessRO); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(filepath.Join(home, "Docs")+string(filepath.Separator), AccessRW); !errors.Is(err, ErrDuplicate) {
+		t.Fatalf("尾斜杠写法应视作重复，得到 %v", err)
+	}
+	// 家目录外不存在的目录报错并点名路径
+	missing := filepath.Join(t.TempDir(), "nope")
+	if err := s.Add(missing, AccessRO); !errors.Is(err, ErrBadPath) {
+		t.Fatalf("目录不存在应为 ErrBadPath，得到 %v", err)
+	}
+	// ~/../ 越界写法仍拒
+	if err := s.Add("~/../etc", AccessRO); !errors.Is(err, ErrBadPath) {
+		t.Fatalf("~/../x 应仍被拒，得到 %v", err)
+	}
+}
+
+// 家目录外共享目录也能读（absDir / resolve 接受绝对路径）。
+func TestReadOutsideHomeAbsolute(t *testing.T) {
+	s, _ := newStore(t)
+	outer := filepath.Join(t.TempDir(), "shared-outer")
+	if err := os.MkdirAll(outer, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outer, "a.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Add(outer, AccessRO); err != nil {
+		t.Fatal(err)
+	}
+	abs, err := s.absDir(outer)
+	if err != nil || abs != outer {
+		t.Fatalf("absDir(%q) = %q, %v", outer, abs, err)
+	}
+	entry := Entry{Path: outer, Access: AccessRO}
+	got, err := s.resolve(entry, "a.txt")
+	if err != nil {
+		t.Fatalf("resolve: %v", err)
+	}
+	want, werr := filepath.EvalSymlinks(filepath.Join(outer, "a.txt"))
+	if werr != nil {
+		want = filepath.Join(outer, "a.txt")
+	}
+	if got != want {
+		t.Fatalf("resolve = %q，期望 %q", got, want)
+	}
+	// 逃逸仍拒
+	if _, err := s.resolve(entry, "../a.txt"); !errors.Is(err, ErrPathEscape) {
+		t.Fatalf(".. 应被拒，得到 %v", err)
 	}
 }

@@ -40,7 +40,6 @@ export const enUS: Record<string, string> = {
   "settings.local.deviceName": "Device name",
   "settings.local.deviceNameEmpty": "Not set (uses the system name)",
   "settings.local.receiveDir": "Where received files are saved",
-  "settings.local.receiveDirPlaceholder": "Starts with ~/, e.g. ~/Downloads/LanLink",
   "settings.local.edit": "Change",
   "settings.local.change": "Change",
 
@@ -179,7 +178,7 @@ export const enUS: Record<string, string> = {
   "err.shared.listFailed": "Couldn't read the shared folder list; the shared config may be damaged.",
   "err.shared.updateFailed": "The shared folder change wasn't saved.",
   "err.shared.corrupt": "The shared folder config is damaged; nothing was written this time.",
-  "err.shared.badPath": "That folder path can't be used: it must start with ~/ and already exist.",
+  "err.shared.badPath": "That folder path can't be used: it must be an existing folder (~/ or an absolute path).",
   "err.shared.badAccess": "Invalid access value; it must be read-only, read/write or modify.",
   "err.shared.duplicate": "That folder is already in the shared list.",
   "err.shared.notShared": "That folder isn't in the shared list — it may have been removed. Refresh and try again.",
@@ -187,7 +186,6 @@ export const enUS: Record<string, string> = {
   "err.shared.accessDenied": "This shared folder's access level doesn't allow that operation.",
   "err.shared.permissionDenied": "Operations are denied on this device, so this share request was refused.",
   "err.shared.badRequest": "The request was incomplete, so this share action was refused.",
-  "err.shared.outsideHome": "You can only share folders inside your home folder.",
   "err.shared.pickFailed": "Couldn't open the folder chooser. Try again shortly.",
 
   "err.mcp.startFailed": "The MCP interface couldn't start — the port may already be in use.",

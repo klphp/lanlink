@@ -170,12 +170,17 @@ export function PairWith(code: string, deviceID: string): $CancellablePromise<vo
 }
 
 /**
- * PickSharedDir 弹出系统目录选择框，返回选中的目录（~/ 开头写法）。
+ * PickReceiveDir 弹出系统目录选择框，返回选中的接收文件目录（口径同 PickSharedDir）。
+ */
+export function PickReceiveDir(): $CancellablePromise<string> {
+    return $Call.ByID(1551027369);
+}
+
+/**
+ * PickSharedDir 弹出系统目录选择框，返回选中的目录（家目录内 ~/ 写法，家目录外为本机绝对路径）。
  * 
- * 用户取消返回 ("", nil)，界面不报错；选中目录不在家目录下返回
- * err.shared.outsideHome，绝不把绝对路径交给前端或写进 shared.json。
- * 对话框依赖 Wails 应用已就绪：application.Get() 为 nil 时返回
- * err.shared.unavailable，不 panic。
+ * 用户取消返回 ("", nil)，界面不报错。对话框依赖 Wails 应用已就绪：
+ * application.Get() 为 nil 时返回 err.shared.unavailable，不 panic。
  */
 export function PickSharedDir(): $CancellablePromise<string> {
     return $Call.ByID(3954261323);
