@@ -23,6 +23,7 @@ import (
 	"github.com/klphp/lanlink/internal/clipboard"
 	"github.com/klphp/lanlink/internal/config"
 	"github.com/klphp/lanlink/internal/discovery"
+	"github.com/klphp/lanlink/internal/mcp"
 	"github.com/klphp/lanlink/internal/pair"
 	"github.com/klphp/lanlink/internal/platform"
 	"github.com/klphp/lanlink/internal/remote"
@@ -46,6 +47,11 @@ func main() {
 	}
 	if hasArg(os.Args[1:], "--install-update") {
 		os.Exit(runUpdateInstall())
+	}
+	// `lanlink mcp:stdio`：用 stdio 传输跑 MCP server（stdout 是协议通道，
+	// 日志走 stderr/文件）。不启动 GUI，配置/包装完直接退出。
+	if hasArg(os.Args[1:], "mcp:stdio") {
+		os.Exit(runMCPStdio())
 	}
 
 	if err := bootOSGuard(); err != nil {
@@ -268,6 +274,26 @@ func main() {
 			rsrv.Register(pserver)
 			slog.Info("跨机截屏已就绪", "ops", remote.OpDisplays+","+remote.OpCapture)
 
+			// ── MCP 被请求方（mcp.exec / mcp.fsstat / mcp.fsread / mcp.fsgrep / mcp.logread）──
+			//
+			// 按本机「操作权限」自动应答，不弹确认框：禁止时回
+			// err.mcp.permissionDenied 并写明是本机拒绝的。
+			mcpRemote := &mcp.RemoteServer{
+				Local: mcpLocal(settingsStore),
+				Name:  func() string { return devName },
+				OpPerm: func() string {
+					if settingsStore != nil {
+						if cur, gerr := settingsStore.Get(); gerr == nil {
+							return cur.OpPermission
+						}
+					}
+					return settings.Default().OpPermission
+				},
+				Log: slog.Default(),
+			}
+			mcpRemote.Register(pserver)
+			slog.Info("MCP 远程操作已就绪", "ops", "mcp.exec,mcp.fsstat,mcp.fsread,mcp.fsgrep,mcp.logread")
+
 			// 发现层广播真实监听端口（TXT 仍带 id/name/ver）。
 			stopAdv, aerr := disc.Advertise(discovery.Advertisement{
 				ID: deviceID, Name: devName, Port: pserver.Port(),
@@ -281,6 +307,31 @@ func main() {
 		}
 
 		go disc.Run(discCtx)
+	}
+
+	// ── MCP 工具层（第一批 6 个：node.list / exec / fs.stat / fs.read / fs.grep / log.read）──
+	//
+	// 回环 HTTP 只绑 127.0.0.1（工具能执行命令，绝不能暴露到局域网）；
+	// stdio 走 `lanlink mcp:stdio` 子命令。起不来只告警，不影响其余功能。
+	mcpSvc := &mcp.Service{
+		Local: mcpLocal(settingsStore),
+		Peers: svcPeers,
+		Ident: svcIdent,
+		Log:   slog.Default(),
+	}
+	if svcDisc != nil {
+		mcpSvc.Lookup = func(id string) (string, bool) {
+			if p, ok := svcDisc.Get(id); ok {
+				return p.Addr, p.Online
+			}
+			return "", false
+		}
+	}
+	if mcpHTTP, herr := mcp.StartHTTP(context.Background(), mcpSvc, mcp.LoopbackAddr, slog.Default()); herr != nil {
+		slog.Warn("MCP HTTP 入口未启动（不影响其余功能）", "err", herr)
+	} else {
+		defer mcpHTTP.Close()
+		slog.Info("MCP HTTP 入口已就绪", "addr", mcpHTTP.Addr(), "tools", len(mcp.ToolNames))
 	}
 
 	// ── 内嵌本地 HTTP 服务 ──
@@ -745,6 +796,67 @@ func bootOSGuard() error {
 }
 
 // ── 升级自检 / 演练（可选开关，不影响正常启动）───────────────
+
+// mcpLocal 本机执行器：host 用本机显示名（settings.deviceName → 主机名），
+// 日志路径指向 setupLogging 写的 app.log。
+func mcpLocal(settingsStore *settings.Store) *mcp.Local {
+	name := ""
+	if settingsStore != nil {
+		if s, err := settingsStore.Get(); err == nil {
+			name = strings.TrimSpace(s.DeviceName)
+		}
+	}
+	if name == "" {
+		if h, err := os.Hostname(); err == nil && strings.TrimSpace(h) != "" {
+			name = h
+		} else {
+			name = "lanlink"
+		}
+	}
+	return &mcp.Local{
+		Host:    name,
+		LogPath: func() string { return filepath.Join(userDataDir(), "app.log") },
+	}
+}
+
+// runMCPStdio `lanlink mcp:stdio`：MCP stdio 传输。
+//
+// stdout 是协议通道，所以这里只往 stderr/日志文件写过程信息；
+// 身份/配对记录读不到就按「只能操作本机」运行（node 留空仍可用），
+// 跨机调用会如实返回错误码，不静默。
+func runMCPStdio() int {
+	settingsStore, serr := settings.New("")
+	if serr != nil {
+		slog.Warn("本机设置不可用，按默认值运行", "err", serr)
+	}
+	ident, ierr := pair.LoadOrCreateIdentity("")
+	if ierr != nil {
+		slog.Warn("本机身份不可用，跨机工具不可用", "err", ierr)
+		ident = nil
+	}
+	pstore, perr := pair.OpenPeers("")
+	if perr != nil {
+		slog.Warn("配对记录不可用，跨机工具不可用", "err", perr)
+		pstore = nil
+	}
+	svc := &mcp.Service{
+		Local: mcpLocal(settingsStore),
+		Peers: pstore,
+		Ident: ident,
+		Log:   slog.Default(),
+	}
+	slog.Info("MCP stdio 启动", "tools", len(mcp.ToolNames), "peers", func() int {
+		if pstore == nil {
+			return 0
+		}
+		return len(pstore.List())
+	}())
+	if err := mcp.RunStdio(context.Background(), svc); err != nil {
+		slog.Error("MCP stdio 退出", "err", err)
+		return 1
+	}
+	return 0
+}
 
 func hasArg(args []string, want string) bool {
 	for _, a := range args {
