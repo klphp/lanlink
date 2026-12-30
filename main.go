@@ -26,6 +26,7 @@ import (
 	"github.com/klphp/lanlink/internal/server"
 	"github.com/klphp/lanlink/internal/services"
 	"github.com/klphp/lanlink/internal/settings"
+	"github.com/klphp/lanlink/internal/transfer"
 	"github.com/klphp/lanlink/internal/tray"
 	"github.com/klphp/lanlink/internal/update"
 	"github.com/klphp/lanlink/internal/window"
@@ -144,6 +145,39 @@ func main() {
 				w.SetSelfName(func() string { return devName })
 				go w.Run(discCtx)
 			}
+
+			// ── 发送文件（接收端，本轮不接界面）──
+			//
+			// 落盘目录取本机设置的 receiveDir（默认 ~/Downloads/LanLink，展开成
+			// 绝对路径），目录不存在时由接收端按 0700 创建。操作权限读取函数与
+			// 剪贴板同步共用同一个设置来源：禁止时回绝并带原因。
+			rcv := transfer.NewReceiver(transfer.ReceiverOptions{
+				Dir: func() string {
+					dir := settings.Default().ReceiveDir
+					if settingsStore != nil {
+						if cur, gerr := settingsStore.Get(); gerr == nil && strings.TrimSpace(cur.ReceiveDir) != "" {
+							dir = cur.ReceiveDir
+						}
+					}
+					p, eerr := transfer.ExpandHome(dir)
+					if eerr != nil {
+						slog.Warn("接收目录不可用", "dir", dir, "err", eerr)
+						return ""
+					}
+					return p
+				},
+				OpPerm: func() string {
+					if settingsStore != nil {
+						if cur, gerr := settingsStore.Get(); gerr == nil {
+							return cur.OpPermission
+						}
+					}
+					return settings.Default().OpPermission
+				},
+				Logger: slog.Default(),
+			})
+			rcv.Register(pserver)
+			slog.Info("发送文件接收端已就绪", "op", transfer.OpSend)
 
 			// 发现层广播真实监听端口（TXT 仍带 id/name/ver）。
 			stopAdv, aerr := disc.Advertise(discovery.Advertisement{
