@@ -6,7 +6,7 @@
 
 | 功能 | 方案 | 依据 | 备注 / 风险 |
 |---|---|---|---|
-| 桌面壳 · 托盘 · 窗口 | ★ template（已定）+ Wails v3.1.0 自带 `application.SystemTray` | v3.1.0 的 `pkg/application/systemtray*.go` 有完整托盘实现（darwin/windows/linux） | base 没封装托盘，要自己接；`windows.yaml` 的 `main:true` 退出语义要改（托盘常在） |
+| 桌面壳 · 托盘 · 窗口 | ★ Wails v3 官方模板（已定）+ Wails v3.1.0 自带 `application.SystemTray` | v3.1.0 的 `pkg/application/systemtray*.go` 有完整托盘实现（darwin/windows/linux） | 模板没封装托盘，要自己接；`windows.yaml` 的 `main:true` 退出语义要改（托盘常在） |
 | 设备发现 | ★ `hashicorp/mdns`（1.4k★，2026-12-27 仍有提交） | 活跃；`grandcat/zeroconf`（907★）最后提交 2023-12-07，停更 | macOS 15+ 会弹「本地网络」TCC，首次要人点一次 |
 | 配对与通道 | 自写：配对码 → 交换自签证书 → mTLS + 长连接（TCP） | 没有找到内网开箱即用的 Go 配对层；协议本身不复杂 | 参考 LocalSend 的配对握手思路，但不照搬它的 HTTP 明文 REST |
 | 文件发送 | 自写：流式 `io.Copy` + 进度回调 + sha256 校验 + tmp 文件 rename | 无现成 Go 库覆盖「托盘发起 + 多选 + 进度条」 | 断点续传不做；同名改名 `xxx (1).pdf` 自写 |
@@ -18,7 +18,7 @@
 | MCP server | ★ 官方 `modelcontextprotocol/go-sdk`（5.5k★，2026-12-30） | 规格跟随最紧，stdio + streamable HTTP 都有；`mark3labs/mcp-go`（9.3k★）作为备选 | 只监听 127.0.0.1 + stdio |
 | 配置 | 标准库 `encoding/json` + 原子写（tmp + fsync + rename + `.bak`） | 配置只有几百字节，不值得上库；也不要 SQLite | 单进程独占写（守护进程），UI/MCP 走 IPC 提交 |
 | 开机自启动 | 自写：macOS `~/Library/LaunchAgents/*.plist`、Windows `HKCU\...\Run` 键 | 20 行代码的事，引库反而多依赖 | 本机设置，跟随模式下不能被远端改 |
-| 单实例 | template 自带 | 已跑通 | — |
+| 单实例 | 项目骨架自带 | 已跑通 | — |
 
 ## lan-mouse 移植：不做，只做参考
 
@@ -31,7 +31,7 @@
 
 ## 落地顺序（代价最少→收益最大）
 
-1. template 起骨架 + 托盘（Wails 自带）+ JSON 配置 → 能起来、能看到托盘。
+1. 项目骨架（Wails v3）+ 托盘（Wails 自带）+ JSON 配置 → 能起来、能看到托盘。
 2. mDNS 发现 + 配对 + mTLS 通道 → 两台机器能互相看见。
 3. 剪贴板同步 + 文件发送（两者都只需通道 + 系统剪贴板/文件）→ 用户最常用的两个功能先能用。
 4. 截屏（screenshot + 权限状态）→ 然后是 MCP 第一批工具包一层。
