@@ -133,6 +133,14 @@ export interface McpStatus {
 }
 
 /**
+ * McpTool MCP 工具清单里的一项（给界面展示用）。
+ */
+export interface McpTool {
+    "name": string;
+    "description": string;
+}
+
+/**
  * MyDevice 本机身份（界面用来显示自己的设备名与公钥指纹）。
  */
 export interface MyDevice {

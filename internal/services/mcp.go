@@ -97,3 +97,19 @@ func (s *LanlinkService) SetMcpEnabled(on bool) error {
 	s.mcp.addr = ""
 	return nil
 }
+
+// McpTool MCP 工具清单里的一项（给界面展示用）。
+type McpTool struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// McpTools 返回全部已注册 MCP 工具的名字与一句说明（顺序以 mcp.ToolNames 为准）。
+func (s *LanlinkService) McpTools() []McpTool {
+	infos := mcp.ToolInfos()
+	out := make([]McpTool, 0, len(infos))
+	for _, it := range infos {
+		out = append(out, McpTool{Name: it.Name, Description: it.Description})
+	}
+	return out
+}
