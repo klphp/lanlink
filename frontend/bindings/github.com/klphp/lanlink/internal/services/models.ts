@@ -106,6 +106,23 @@ export interface Info {
 }
 
 /**
+ * InputEvent 一条键鼠事件（前端 / 绑定的视图，字段与 input.Event 对应）。
+ * 
+ * Type 取值：move（DX/DY 相对移动）、moveTo（X/Y 绝对定位）、mouseDown、
+ * mouseUp、click（左键）、rightClick、scroll（DX/DY）、keyDown / keyUp（Key）、
+ * type（Text）。
+ */
+export interface InputEvent {
+    "type": string;
+    "x"?: number;
+    "y"?: number;
+    "dx"?: number;
+    "dy"?: number;
+    "key"?: string;
+    "text"?: string;
+}
+
+/**
  * MyDevice 本机身份（界面用来显示自己的设备名与公钥指纹）。
  */
 export interface MyDevice {

@@ -18,6 +18,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as clipboard$0 from "../clipboard/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as input$0 from "../input/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as pair$0 from "../pair/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -32,6 +35,13 @@ import * as settings$0 from "../settings/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
+
+/**
+ * AttachInput 挂上跨机键鼠注入发起方（main 构造后调用）。
+ */
+export function AttachInput(c: input$0.Client | null): $CancellablePromise<void> {
+    return $Call.ByID(483318775, c);
+}
 
 /**
  * AttachPairing 挂上配对所需的本机身份、配对服务端与回退显示名。
@@ -129,6 +139,18 @@ export function RemoveClipboard(id: string): $CancellablePromise<void> {
  */
 export function SendFile(deviceID: string, paths: string[] | null): $CancellablePromise<string> {
     return $Call.ByID(1773399540, deviceID, paths);
+}
+
+/**
+ * SendInputEvent 把一条键鼠事件发给 deviceID 那台设备（走可信通道 input.event）。
+ * 返回实际注入条数（1 条）。
+ * 
+ * 对方操作权限为禁止时原样返回 err.input.permissionDenied（文案带对方设备名）；
+ * 对方未获辅助功能授权时原样返回 err.input.permissionDenied 加指引；
+ * 事件参数不合法返回 err.input.invalidArgument。
+ */
+export function SendInputEvent(deviceID: string, ev: $models.InputEvent): $CancellablePromise<number> {
+    return $Call.ByID(843254754, deviceID, ev);
 }
 
 /**

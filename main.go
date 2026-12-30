@@ -23,6 +23,7 @@ import (
 	"github.com/klphp/lanlink/internal/clipboard"
 	"github.com/klphp/lanlink/internal/config"
 	"github.com/klphp/lanlink/internal/discovery"
+	"github.com/klphp/lanlink/internal/input"
 	"github.com/klphp/lanlink/internal/mcp"
 	"github.com/klphp/lanlink/internal/pair"
 	"github.com/klphp/lanlink/internal/platform"
@@ -101,6 +102,8 @@ func main() {
 		// 跨机截屏：本机截屏服务 + 发起方客户端（可信通道 screen.*）。
 		svcShot      *screenshot.Service
 		svcRemoteCli *remote.Client
+		// 跨机键鼠注入发起方（走可信通道 input.event）。
+		svcInputCli *input.Client
 		// trayHooks 托盘建好后才赋值（截屏期间切「正在被截屏」图标 / 刷新菜单）。
 		traySetState  func(tray.State) error
 		trayRefreshFn func()
@@ -276,6 +279,31 @@ func main() {
 			rsrv.Register(pserver)
 			slog.Info("跨机截屏已就绪", "ops", remote.OpDisplays+","+remote.OpCapture)
 
+			// ── 跨机键鼠注入（可信通道 input.event）──
+			//
+			// 被注入方不弹确认框：按本机「操作权限」自动应答（禁止 → 带原因的拒绝）；
+			// 本机没有辅助功能授权时回 err.input.permissionDenied 加指引。
+			inputSvc := input.New(input.Options{Logger: slog.Default()})
+			inSrv := input.NewServer(input.ServerOptions{
+				Service: inputSvc,
+				Name:    func() string { return devName },
+				OpPerm: func() string {
+					if settingsStore != nil {
+						if cur, gerr := settingsStore.Get(); gerr == nil {
+							return cur.OpPermission
+						}
+					}
+					return settings.Default().OpPermission
+				},
+				Logger: slog.Default(),
+			})
+			inSrv.Register(pserver)
+			svcInputCli = input.NewClient(ident, slog.Default())
+			if ok, perr := inputSvc.Permission(); perr == nil && !ok {
+				slog.Warn("本机尚未获得辅助功能授权，远程键鼠注入会返回 err.input.permissionDenied", "hint", input.PermissionHint)
+			}
+			slog.Info("跨机键鼠注入已就绪", "op", input.OpEvent)
+
 			// ── MCP 被请求方（mcp.exec / mcp.fsstat / mcp.fsread / mcp.fsgrep / mcp.logread）──
 			//
 			// 按本机「操作权限」自动应答，不弹确认框：禁止时回
@@ -372,6 +400,7 @@ func main() {
 	lanlinkSvc := services.NewLanlinkService(settingsStore, svcDisc, svcClip, svcSyncer, svcSender, svcPeers)
 	lanlinkSvc.AttachPairing(svcIdent, svcPairing, svcFallbackNm)
 	lanlinkSvc.AttachScreenshot(svcShot, svcRemoteCli)
+	lanlinkSvc.AttachInput(svcInputCli)
 
 	// ── AI ──
 	//

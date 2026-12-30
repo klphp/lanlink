@@ -12,6 +12,7 @@ import (
 
 	"github.com/klphp/lanlink/internal/clipboard"
 	"github.com/klphp/lanlink/internal/discovery"
+	"github.com/klphp/lanlink/internal/input"
 	"github.com/klphp/lanlink/internal/pair"
 	"github.com/klphp/lanlink/internal/remote"
 	"github.com/klphp/lanlink/internal/screenshot"
@@ -79,6 +80,9 @@ type LanlinkService struct {
 	// remote 跨机截屏发起方（走可信通道）；shot 本机截屏服务（暂存给后续方法用）。
 	remote *remote.Client
 	shot   *screenshot.Service
+
+	// inject 跨机键鼠注入发起方（走可信通道 input.event）。
+	inject *input.Client
 }
 
 // AttachPairing 挂上配对所需的本机身份、配对服务端与回退显示名。

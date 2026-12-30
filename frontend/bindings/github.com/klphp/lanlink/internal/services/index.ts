@@ -22,6 +22,7 @@ export type {
     Display,
     I18nInfo,
     Info,
+    InputEvent,
     MyDevice,
     SaveSettingsInput,
     TestResult
