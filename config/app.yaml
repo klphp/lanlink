@@ -90,21 +90,17 @@ update:
 # ─────────────────────────────────────────────────────────────
 # 多语言
 #
-# 默认关闭。关着的时候前端只读 zh-CN 的文案，和没有 i18n 完全一样。
-# 要用就 enabled: true，并确保 frontend/src/i18n/locales/ 下有对应文件。
+# 本地自用：默认中文，英文可在设置里切换。
+# 词条以中文为底，fallbackLocale 用 zh-CN。
 # 语言切换入口出现在设置窗口，只列出 locales 里的语言。
 # ─────────────────────────────────────────────────────────────
 i18n:
-  enabled: false
-  # 对外默认英文（规则：对外文案一律英文）。要中文界面就把 defaultLocale 改回 zh-CN，
-  # 并把 zh-CN 加回 locales —— 只改配置，不动代码。
-  defaultLocale: en-US
-  fallbackLocale: en-US
+  enabled: true
+  defaultLocale: zh-CN
+  fallbackLocale: zh-CN
   locales:
+    - zh-CN
     - en-US
-    # - zh-CN
-    # - en-US      # 需要时取消注释；locales/en-US.ts 已经有骨架，
-    #              # 缺的词条会自动回退中文，可以分批翻译
 
 # 官方/第三方 API 对接
 apis:
