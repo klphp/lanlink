@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"github.com/klphp/lanlink/internal/pair"
+	"github.com/klphp/lanlink/internal/remote"
+	"github.com/klphp/lanlink/internal/screenshot"
+	"github.com/klphp/lanlink/internal/transfer"
 )
 
 // 工具实现：node 解析 + 本机/跨机分发。
@@ -35,6 +38,14 @@ type Service struct {
 	NewCaller func(peer pair.Peer) Caller
 	// Lookup 可选的在线状态查询（discovery 的设备表）；nil 时在线状态按 false 报。
 	Lookup func(id string) (addr string, online bool)
+
+	// ── 第三批工具复用的已有后端（nil 时相关工具返回不可用错误，不静默）──
+	// Shot 本机截屏服务（screenshot.list / screenshot.capture / permission.status）。
+	Shot *screenshot.Service
+	// ShotRemote 跨机截屏客户端（screen.displays / screen.capture 通道）。
+	ShotRemote *remote.Client
+	// Sender 发送文件（file.send 通道）。
+	Sender *transfer.Sender
 }
 
 func (s *Service) log() *slog.Logger {

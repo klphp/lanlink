@@ -318,6 +318,10 @@ func main() {
 		Peers: svcPeers,
 		Ident: svcIdent,
 		Log:   slog.Default(),
+		// 第三批工具复用已有后端：截屏（本机 + 跨机）、发文件。
+		Shot:       svcShot,
+		ShotRemote: svcRemoteCli,
+		Sender:     svcSender,
 	}
 	if svcDisc != nil {
 		mcpSvc.Lookup = func(id string) (string, bool) {
@@ -844,6 +848,10 @@ func runMCPStdio() int {
 		Peers: pstore,
 		Ident: ident,
 		Log:   slog.Default(),
+		// 第三批工具：截屏与发文件（stdio 子进程里同样可用；node 留空 = 本机）。
+		Shot:       screenshot.New(screenshot.Options{Settings: settingsStore, Logger: slog.Default()}),
+		ShotRemote: remote.NewClient(ident, settingsStore, slog.Default()),
+		Sender:     transfer.NewSender(ident, pstore, transfer.SenderOptions{Logger: slog.Default()}),
 	}
 	slog.Info("MCP stdio 启动", "tools", len(mcp.ToolNames), "peers", func() int {
 		if pstore == nil {

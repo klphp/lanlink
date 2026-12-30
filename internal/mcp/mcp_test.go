@@ -279,9 +279,10 @@ func TestServiceForwardsPagingToPeer(t *testing.T) {
 // ── 真实回环：两个节点用 pair 通道互连，被请求方按操作权限自动应答 ──
 
 type loopback struct {
-	identA *pair.Identity
-	peersA *pair.Peers
-	port   int
+	identA  *pair.Identity
+	peersA  *pair.Peers
+	port    int
+	serverB *pair.Server
 }
 
 func newLoopback(t *testing.T, permB string) *loopback {
@@ -338,7 +339,7 @@ func newLoopback(t *testing.T, permB string) *loopback {
 	}
 	rs.Register(srvB)
 
-	return &loopback{identA: identA, peersA: peersA, port: port}
+	return &loopback{identA: identA, peersA: peersA, port: port, serverB: srvB}
 }
 
 func itoa(n int) string {
@@ -417,7 +418,7 @@ func TestNodeListLocalOnly(t *testing.T) {
 	if len(out.Nodes) != 1 || !out.Nodes[0].Local {
 		t.Fatalf("只有本机时应有 1 条本机节点: %+v", out.Nodes)
 	}
-	if len(out.Nodes[0].Tools) != 13 {
-		t.Fatalf("工具清单应有 13 个，实际 %d", len(out.Nodes[0].Tools))
+	if len(out.Nodes[0].Tools) != 17 {
+		t.Fatalf("工具清单应有 17 个（前两批 13 + 第三批 4），实际 %d", len(out.Nodes[0].Tools))
 	}
 }

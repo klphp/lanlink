@@ -37,6 +37,7 @@ const (
 var ToolNames = []string{
 	ToolNodeList, ToolExec, ToolFSStat, ToolFSRead, ToolFSGrep, ToolLogRead,
 	ToolFSTail, ToolFSPut, ToolFSGet, ToolExecBG, ToolJobStatus, ToolJobLog, ToolJobKill,
+	ToolScreenshotList, ToolScreenshotCapture, ToolFileSend, ToolPermissionStatus,
 }
 
 // ServerVersion 写进 MCP server 实现信息里。
@@ -157,6 +158,40 @@ func NewServer(svc *Service) *mcpsdk.Server {
 		Description: "终止一个后台任务（job.kill）。",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in JobKillIn) (*mcpsdk.CallToolResult, JobKillOut, error) {
 		out, err := svc.JobKill(ctx, in)
+		return nil, out, err
+	})
+
+	// ── 第三批 4 个：复用已有后端（截屏 / 发文件 / 权限查询）──────────
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolScreenshotList,
+		Description: "列出某台设备的显示器（id、像素宽高、是否主屏、缩放）；node 留空表示本机。对方操作权限为禁止时返回明确拒绝原因。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in ScreenshotListIn) (*mcpsdk.CallToolResult, ScreenshotListOut, error) {
+		out, err := svc.ScreenshotList(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolScreenshotCapture,
+		Description: "截取某台设备一块显示器的画面并保存到本机，返回保存路径、字节数与宽高；display 留空表示主屏。缺屏幕录制授权回 err.screenshot.permissionDenied，全黑帧回 err.screenshot.blackFrame。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in ScreenshotCaptureIn) (*mcpsdk.CallToolResult, ScreenshotCaptureOut, error) {
+		out, err := svc.ScreenshotCapture(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolFileSend,
+		Description: "把本机一个文件发给已配对的目标设备（node 必填），返回传输 id、字节数、对方落盘后的文件名；对方操作权限为禁止时回 err.transfer.permissionDenied。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FileSendIn) (*mcpsdk.CallToolResult, FileSendOut, error) {
+		out, err := svc.FileSend(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolPermissionStatus,
+		Description: "查本机（只查本机，node 必须留空）的屏幕录制 / 辅助功能授权状态；没有现成接口的项返回 unknown 并写明原因。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in PermissionStatusIn) (*mcpsdk.CallToolResult, PermissionStatusOut, error) {
+		out, err := svc.PermissionStatus(ctx, in)
 		return nil, out, err
 	})
 
