@@ -98,6 +98,20 @@ export const zhCN: Record<string, string> = {
   "settings.shared.access.rw": "读写",
   "settings.shared.access.modify": "可改",
 
+  // ── 设置 · MCP 接口 ──
+  "settings.mcp.title": "MCP 接口",
+  "settings.mcp.hint": "打开后本机的 MCP 工具会通过本地回环地址提供给外部调用。",
+  "settings.mcp.on": "已启用",
+  "settings.mcp.off": "未启用",
+  "settings.mcp.toggle": "启用或停用 MCP 接口",
+  "settings.mcp.disabled": "未启用",
+  "settings.mcp.status": "监听 {addr} · 已连接客户端 {clients} · 工具 {tools} 个",
+  "settings.mcp.refresh": "刷新",
+  "settings.mcp.refreshing": "刷新中…",
+  "settings.mcp.tools": "工具清单",
+  "settings.mcp.toolsEmpty": "没有可用的工具。",
+  "settings.mcp.opNote": "远程调用同样受本机「操作权限」约束：操作权限为禁止时一律拒绝。",
+
   // ── 剪贴板历史窗口 ──
   "clipboard.stats": "共 {n} 条（已锁定 {m} 条，上限 {limit}）",
   "clipboard.clear": "清空",
@@ -184,6 +198,18 @@ export const zhCN: Record<string, string> = {
   "err.shared.accessDenied": "这个共享目录的权限不允许这次操作。",
   "err.shared.permissionDenied": "本机操作权限为禁止，这次共享请求被拒绝了。",
   "err.shared.badRequest": "请求内容不完整，这次共享操作被拒绝了。",
+
+  "err.mcp.startFailed": "MCP 接口没能启动，端口可能被占用了。",
+  "err.mcp.permissionDenied": "本机操作权限为禁止，这次 MCP 调用被拒绝了。",
+  "err.mcp.unknownNode": "找不到这个节点名。",
+  "err.mcp.invalidArgument": "参数不对，这次 MCP 调用被拒绝了。",
+  "err.mcp.execFailed": "执行命令失败。",
+  "err.mcp.fsFailed": "读写文件失败。",
+  "err.mcp.remoteFailed": "远程调用失败，对方设备可能没开或者没配对。",
+  "err.mcp.logUnavailable": "读不到日志。",
+  "err.mcp.checksumMismatch": "校验和不一致，传输的文件可能损坏了。",
+  "err.mcp.jobNotFound": "找不到这个任务，可能已经结束了。",
+  "err.mcp.tooLarge": "内容太大，超出了上限。",
 
   "about.title": "关于",
   "about.version": "版本",

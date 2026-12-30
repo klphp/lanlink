@@ -1,12 +1,19 @@
 /**
- * 把后端返回的错误转成一句给用户看的话（三处面板共用一份）。
+ * 把后端返回的错误转成一句给用户看的话（设置页各面板共用一份）。
  *
  * 后端约定是 `err.<域>.<名>` 或 `err.<域>.<名>|<detail>`，走 tErr 翻译；
  * 服务层会用 `%w: %w` 把两个键包在一起（如 `err.shared.updateFailed: err.shared.badPath：…`），
  * 这时 tErr 查不到整串会原样显示键名 —— 这里拆出第一个键查词条，
  * 余下的部分如果是第二个已知键就一起翻成句子，否则当补充说明附在括号里。
  */
-import { t, tErr } from "../i18n";
+import { t, tErr, useI18n } from "../i18n";
+
+const { locale } = useI18n();
+
+/** 两层错误拼接用的冒号：中文用全角，其它语言用半角加空格，别让全角冒号露在英文里。 */
+function joiner(): string {
+  return locale.value.startsWith("zh") ? "：" : ": ";
+}
 
 export function formatError(e: unknown): string {
   const raw =
@@ -23,14 +30,20 @@ export function formatError(e: unknown): string {
     .replace(/^[\s:：]+/, "");
   if (!rest) return translated;
   // 嵌套的第二个键直接翻成句子，别把键名丢给用户看
+  // （走 tErr 而不是 t：带 {detail} 的词条只有 tErr 会填占位符）
   const nested = rest.match(/^(err\.[A-Za-z0-9_.]+)/);
-  if (nested && t(nested[1]) !== nested[1]) {
-    const tail = rest
-      .slice(nested[1].length)
-      .replace(/^[\s:：]+/, "");
-    return tail
-      ? `${translated}：${t(nested[1])}${tail}`
-      : `${translated}：${t(nested[1])}`;
+  if (nested) {
+    const nestedKey = nested[1];
+    const nestedText = tErr(nestedKey);
+    if (nestedText !== nestedKey) {
+      const tail = rest
+        .slice(nestedKey.length)
+        .replace(/^[\s:：]+/, "");
+      const sep = joiner();
+      return tail
+        ? `${translated}${sep}${nestedText}${tail}`
+        : `${translated}${sep}${nestedText}`;
+    }
   }
   return `${translated}（${rest}）`;
 }

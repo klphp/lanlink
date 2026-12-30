@@ -88,6 +88,20 @@ export const enUS: Record<string, string> = {
   "settings.shared.access.rw": "Read/write",
   "settings.shared.access.modify": "Modify",
 
+  // ── Settings · MCP interface ──
+  "settings.mcp.title": "MCP interface",
+  "settings.mcp.hint": "When on, this computer's MCP tools are exposed on a local loopback address for external callers.",
+  "settings.mcp.on": "Enabled",
+  "settings.mcp.off": "Disabled",
+  "settings.mcp.toggle": "Enable or disable the MCP interface",
+  "settings.mcp.disabled": "Disabled",
+  "settings.mcp.status": "Listening on {addr} · {clients} connected clients · {tools} tools",
+  "settings.mcp.refresh": "Refresh",
+  "settings.mcp.refreshing": "Refreshing…",
+  "settings.mcp.tools": "Tools",
+  "settings.mcp.toolsEmpty": "No tools available.",
+  "settings.mcp.opNote": "Remote calls are bound by this computer's operation permission: when it's set to Deny, every call is refused.",
+
   // ── Clipboard history window ──
   "clipboard.stats": "{n} items ({m} locked, limit {limit})",
   "clipboard.clear": "Clear",
@@ -177,6 +191,18 @@ export const enUS: Record<string, string> = {
   "err.shared.accessDenied": "This shared folder's access level doesn't allow that operation.",
   "err.shared.permissionDenied": "Operations are denied on this device, so this share request was refused.",
   "err.shared.badRequest": "The request was incomplete, so this share action was refused.",
+
+  "err.mcp.startFailed": "The MCP interface couldn't start — the port may already be in use.",
+  "err.mcp.permissionDenied": "Operation permission is set to Deny on this computer, so this MCP call was refused.",
+  "err.mcp.unknownNode": "That node name wasn't found.",
+  "err.mcp.invalidArgument": "The arguments were invalid, so this MCP call was refused.",
+  "err.mcp.execFailed": "Running the command failed.",
+  "err.mcp.fsFailed": "Reading or writing the file failed.",
+  "err.mcp.remoteFailed": "The remote call failed — the other device may be off or not paired.",
+  "err.mcp.logUnavailable": "The log isn't available.",
+  "err.mcp.checksumMismatch": "Checksum mismatch — the transferred file may be damaged.",
+  "err.mcp.jobNotFound": "That job wasn't found; it may have finished already.",
+  "err.mcp.tooLarge": "The content is too large for the limit.",
 
   "about.title": "About",
   "about.version": "Version",
