@@ -197,16 +197,28 @@ func (s *LanlinkService) SetSharedDirAccess(path string, access string) error {
 	return nil
 }
 
-// PickSharedDir 弹出系统目录选择框，返回选中的目录（~/ 开头写法）。
+// PickSharedDir 弹出系统目录选择框，返回选中的目录（家目录内 ~/ 写法，家目录外为本机绝对路径）。
 //
-// 用户取消返回 ("", nil)，界面不报错；选中目录不在家目录下返回
-// err.shared.outsideHome，绝不把绝对路径交给前端或写进 shared.json。
-// 对话框依赖 Wails 应用已就绪：application.Get() 为 nil 时返回
-// err.shared.unavailable，不 panic。
+// 用户取消返回 ("", nil)，界面不报错。对话框依赖 Wails 应用已就绪：
+// application.Get() 为 nil 时返回 err.shared.unavailable，不 panic。
 func (s *LanlinkService) PickSharedDir() (string, error) {
 	if s == nil {
 		return "", ErrSharedUnavailable
 	}
+	return pickDirectory("选择要共享的目录")
+}
+
+// PickReceiveDir 弹出系统目录选择框，返回选中的接收文件目录（口径同 PickSharedDir）。
+func (s *LanlinkService) PickReceiveDir() (string, error) {
+	if s == nil {
+		return "", ErrSettingsUnavailable
+	}
+	return pickDirectory("选择接收文件的保存位置")
+}
+
+// pickDirectory 系统目录选择框的公共实现：用户取消返回 ("", nil)，路径转成
+// 家目录内 ~/ 写法或家目录外的本机绝对路径。
+func pickDirectory(title string) (string, error) {
 	app := application.Get()
 	if app == nil {
 		return "", ErrSharedUnavailable
@@ -214,7 +226,7 @@ func (s *LanlinkService) PickSharedDir() (string, error) {
 	dlg := app.Dialog.OpenFile()
 	dlg.CanChooseDirectories(true)
 	dlg.CanChooseFiles(false)
-	dlg.SetTitle("选择要共享的目录")
+	dlg.SetTitle(title)
 	// 应用是托盘形态（accessory），不挂窗口的话对话框可能不前置
 	if w := app.Window.Current(); w != nil {
 		dlg.AttachToWindow(w)
@@ -229,11 +241,7 @@ func (s *LanlinkService) PickSharedDir() (string, error) {
 	if strings.TrimSpace(abs) == "" {
 		return "", nil
 	}
-	home, err := shared.ToHomePath(abs)
-	if err != nil {
-		return "", err
-	}
-	return home, nil
+	return shared.ToHomePath(abs)
 }
 
 // Display 对方设备的一块显示器（服务层视图，供界面用）。

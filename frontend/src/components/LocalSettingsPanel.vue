@@ -74,8 +74,8 @@ function toggleAutoStart() {
 
 const editingName = ref(false);
 const nameDraft = ref("");
-const editingDir = ref(false);
-const dirDraft = ref("");
+
+const pickingDir = ref(false);
 
 function startEditName() {
   nameDraft.value = settings.value?.deviceName ?? "";
@@ -91,18 +91,22 @@ async function commitName() {
   await save();
 }
 
-function startEditDir() {
-  dirDraft.value = settings.value?.receiveDir ?? "";
-  editingDir.value = true;
-}
-
-async function commitDir() {
-  if (!settings.value || !editingDir.value) return;
-  editingDir.value = false;
-  const next = dirDraft.value.trim();
-  if (!next || next === settings.value.receiveDir) return;
-  settings.value = { ...settings.value, receiveDir: next };
-  await save();
+// 选目录走 Go 绑定方法（前端没有原生目录选择 API）：用户取消返回空串，不报错。
+async function pickReceiveDir() {
+  if (!settings.value || pickingDir.value) return;
+  pickingDir.value = true;
+  errorMsg.value = "";
+  try {
+    const picked = await LanlinkService.PickReceiveDir();
+    if (picked && picked !== settings.value.receiveDir) {
+      settings.value = { ...settings.value, receiveDir: picked };
+      await save();
+    }
+  } catch (e) {
+    showError(e);
+  } finally {
+    pickingDir.value = false;
+  }
 }
 
 onMounted(load);
@@ -238,25 +242,15 @@ onMounted(load);
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0 flex-1">
             <div class="text-sm font-medium">{{ t("settings.local.receiveDir") }}</div>
-            <input
-              v-if="editingDir"
-              v-model="dirDraft"
-              type="text"
-              class="mt-1 w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
-              :placeholder="t('settings.local.receiveDirPlaceholder')"
-              @keydown.enter="commitDir"
-              @keydown.esc="editingDir = false"
-              @blur="commitDir"
-            />
-            <div v-else class="truncate font-mono text-xs text-muted-foreground">
+            <div class="truncate font-mono text-xs text-muted-foreground">
               {{ settings?.receiveDir || "—" }}
             </div>
           </div>
           <button
             type="button"
             class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-            :disabled="loading || saving || !settings"
-            @click="startEditDir"
+            :disabled="loading || saving || pickingDir || !settings"
+            @click="pickReceiveDir"
           >
             {{ t("settings.local.change") }}
           </button>

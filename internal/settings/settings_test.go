@@ -291,7 +291,8 @@ func TestInvalidValuesAreRejected(t *testing.T) {
 		{"screenshotFormat", `{"screenshotFormat":"webp"}`, "screenshotFormat"},
 		{"clipboardLimit", `{"clipboardLimit":0}`, "clipboardLimit"},
 		{"clipboardLimit负", `{"clipboardLimit":-3}`, "clipboardLimit"},
-		{"receiveDir", `{"receiveDir":"/tmp/x"}`, "receiveDir"},
+		{"receiveDir", `{"receiveDir":"relative/dir"}`, "receiveDir"},
+		{"screenshotDir", `{"screenshotDir":"relative/shot"}`, "screenshotDir"},
 		{"类型不对", `{"clipboardLimit":"many"}`, "clipboardLimit"},
 	}
 	for _, c := range cases {
@@ -374,5 +375,76 @@ func bumpMtime(t *testing.T, path string) {
 	future := time.Now().Add(2 * time.Second)
 	if err := os.Chtimes(path, future, future); err != nil {
 		t.Fatalf("改 mtime 失败: %v", err)
+	}
+}
+
+// 目录字段接受家目录外的绝对路径（共享目录 / 接收目录允许家目录外）。
+func TestAbsoluteDirAccepted(t *testing.T) {
+	st, dir := newStore(t)
+	path := filepath.Join(dir, fileName)
+	writeFile(t, path, `{"receiveDir":"/Volumes/Data/inbox","screenshotDir":"/Volumes/Data/shots"}`)
+	got, err := st.Get()
+	if err != nil {
+		t.Fatalf("绝对路径应被接受，得到 %v", err)
+	}
+	if got.ReceiveDir != "/Volumes/Data/inbox" || got.ScreenshotDir != "/Volumes/Data/shots" {
+		t.Fatalf("绝对路径应原样保留，得到 %+v", got)
+	}
+	// 写回同样合法
+	if err := st.Set(got); err != nil {
+		t.Fatalf("Set 绝对路径应成功，得到 %v", err)
+	}
+}
+
+// 截屏默认目录按平台给：Windows 用 ~/Pictures/lanlink/screenshots。
+func TestScreenshotDirDefaultPerPlatform(t *testing.T) {
+	if got := defaultScreenshotDir("windows"); got != "~/Pictures/lanlink/screenshots" {
+		t.Fatalf("windows 默认截屏目录 = %q", got)
+	}
+	if got := defaultScreenshotDir("darwin"); got != "~/Library/Application Support/lanlink/screenshots" {
+		t.Fatalf("darwin 默认截屏目录 = %q", got)
+	}
+	if got := defaultScreenshotDir("linux"); got != "~/Library/Application Support/lanlink/screenshots" {
+		t.Fatalf("linux 默认截屏目录 = %q", got)
+	}
+}
+
+// Windows 上旧文件里的 mac 截屏路径回落本平台默认并写回；其它值不动。
+func TestLegacyMacScreenshotDirFallsBackOnWindows(t *testing.T) {
+	st, dir := newStore(t)
+	st.goos = "windows"
+	path := filepath.Join(dir, fileName)
+	writeFile(t, path, `{"screenshotDir":"~/Library/Application Support/lanlink/screenshots","receiveDir":"/Volumes/Data/inbox"}`)
+	got, err := st.Get()
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.ScreenshotDir != "~/Pictures/lanlink/screenshots" {
+		t.Fatalf("旧 mac 路径应回落为 %q，得到 %q", "~/Pictures/lanlink/screenshots", got.ScreenshotDir)
+	}
+	if got.ReceiveDir != "/Volumes/Data/inbox" {
+		t.Fatalf("用户自己设的值不该动，得到 %q", got.ReceiveDir)
+	}
+	raw := readFile(t, path)
+	if !strings.Contains(raw, "~/Pictures/lanlink/screenshots") {
+		t.Fatalf("回落后的值应写回文件，实际：%s", raw)
+	}
+	if strings.Contains(raw, "Library/Application Support") {
+		t.Fatalf("文件里不该再有 mac 路径，实际：%s", raw)
+	}
+}
+
+// 非 Windows 平台（或用户自设的其它值）不回落。
+func TestLegacyMacScreenshotDirKeptOutsideWindows(t *testing.T) {
+	st, dir := newStore(t)
+	st.goos = "darwin"
+	path := filepath.Join(dir, fileName)
+	writeFile(t, path, `{"screenshotDir":"~/Library/Application Support/lanlink/screenshots"}`)
+	got, err := st.Get()
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.ScreenshotDir != "~/Library/Application Support/lanlink/screenshots" {
+		t.Fatalf("darwin 上应保持原值，得到 %q", got.ScreenshotDir)
 	}
 }

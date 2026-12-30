@@ -9,8 +9,8 @@
 //  4. 损坏的 JSON 不重置：解析失败绝不把用户文件覆盖成默认值，保留原文件并
 //     把带原因的错误返回给调用方（读不懂就不写）。
 //  5. 未知字段保留：顶层多出来的键读进来存 extras，写回时原样带上。
-//  6. 目录路径只接受 ~/ 开头写法（与 settings 的 receiveDir 同口径，文件里
-//     不落本机绝对路径）。
+//  6. 目录路径接受 ~/ 开头写法（家目录内）或本机绝对路径（家目录外，如
+//     Windows 的 E:\shared、macOS 的 /Volumes/...）；~/../ 这种越界写法拒收。
 //  7. 增/改/删校验：目录必须存在且是目录、access 必须是三种之一、重复路径报错，
 //     错误一律点名是哪个路径 / 哪个字段。
 package shared
@@ -52,7 +52,7 @@ const (
 var (
 	// ErrCorrupt shared.json 内容损坏或取值不合法（不覆盖原文件）。
 	ErrCorrupt = errors.New("err.shared.corrupt")
-	// ErrBadPath 目录路径不合法（空、不以 ~/ 开头、不存在、不是目录）。
+	// ErrBadPath 目录路径不合法（空、既不是 ~/ 开头也不是绝对路径、不存在、不是目录）。
 	ErrBadPath = errors.New("err.shared.badPath")
 	// ErrBadAccess access 取值不合法。
 	ErrBadAccess = errors.New("err.shared.badAccess")
@@ -70,7 +70,7 @@ var (
 	ErrBadRequest = errors.New("err.shared.badRequest")
 )
 
-// Entry 一条共享目录：目录路径（~/ 开头写法）与权限。
+// Entry 一条共享目录：目录路径（家目录内 ~/ 写法，家目录外为本机绝对路径）与权限。
 type Entry struct {
 	Path   string `json:"path"`
 	Access string `json:"access"`
@@ -238,15 +238,19 @@ func (s *Store) Lookup(p string) (Entry, error) {
 	return Entry{}, fmt.Errorf("%w：目录 %s 不在共享列表里", ErrNotShared, clean)
 }
 
-// normalizePath 把目录路径归一成 ~/ 开头写法。只接受 ~/ 前缀，拒绝指到
-// 家目录之外的写法（~/../x）。
+// normalizePath 把目录路径归一：~/ 开头写法按家目录相对路径清理（~/../x 这种
+// 越界写法仍拒收）；绝对路径按本机路径清理（共享目录允许家目录外的目录，如
+// Windows 的 E:\shared、macOS 的 /Volumes/...）。其它写法拒收。
 func normalizePath(p string) (string, error) {
 	p = strings.TrimSpace(p)
 	if p == "" {
 		return "", fmt.Errorf("%w：目录路径为空", ErrBadPath)
 	}
 	if !strings.HasPrefix(p, "~/") {
-		return "", fmt.Errorf("%w：%q 必须以 ~/ 开头（不存本机绝对路径）", ErrBadPath, p)
+		if filepath.IsAbs(p) {
+			return filepath.Clean(p), nil
+		}
+		return "", fmt.Errorf("%w：%q 必须以 ~/ 开头或是绝对路径", ErrBadPath, p)
 	}
 	rest := strings.TrimPrefix(p, "~/")
 	c := path.Clean("./" + rest)
@@ -294,16 +298,20 @@ func (s *Store) homeDir() (string, error) {
 	return h, nil
 }
 
-// absDir 把 ~/ 开头写法展开成绝对路径（不解析符号链接）。
-func (s *Store) absDir(tilde string) (string, error) {
-	if !strings.HasPrefix(tilde, "~/") {
-		return "", fmt.Errorf("%w：%q 必须以 ~/ 开头", ErrBadPath, tilde)
+// absDir 把入库写法展开成绝对路径（不解析符号链接）：~/ 开头按家目录展开，
+// 绝对路径原样返回清理后的本机路径。
+func (s *Store) absDir(p string) (string, error) {
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p), nil
+	}
+	if !strings.HasPrefix(p, "~/") {
+		return "", fmt.Errorf("%w：%q 必须以 ~/ 开头或是绝对路径", ErrBadPath, p)
 	}
 	home, err := s.homeDir()
 	if err != nil {
 		return "", err
 	}
-	rest := strings.TrimPrefix(tilde, "~/")
+	rest := strings.TrimPrefix(p, "~/")
 	return filepath.Join(home, filepath.FromSlash(rest)), nil
 }
 
