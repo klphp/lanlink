@@ -18,5 +18,5 @@ import * as $models from "./models.js";
  * GetInfo 取应用信息。
  */
 export function GetInfo(): $CancellablePromise<$models.Info> {
-    return $Call.ByID(2756141372);
+    return $Call.ByID(2492495808);
 }

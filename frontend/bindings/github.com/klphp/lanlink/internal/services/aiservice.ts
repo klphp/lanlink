@@ -28,21 +28,21 @@ import * as $models from "./models.js";
  * BindApp 绑定 app 实例（用于发事件）。
  */
 export function BindApp(app: application$0.App | null): $CancellablePromise<void> {
-    return $Call.ByID(2303834589, app);
+    return $Call.ByID(2232764569, app);
 }
 
 /**
  * BindManager 后置绑定。由 main 在 application.New 之后调用。
  */
 export function BindManager(m: ai$0.Manager | null): $CancellablePromise<void> {
-    return $Call.ByID(1493595765, m);
+    return $Call.ByID(2988980625, m);
 }
 
 /**
  * Chat 非流式对话。
  */
 export function Chat($in: $models.ChatInput): $CancellablePromise<$models.ChatResult> {
-    return $Call.ByID(3511839267, $in);
+    return $Call.ByID(3222700783, $in);
 }
 
 /**
@@ -52,42 +52,42 @@ export function Chat($in: $models.ChatInput): $CancellablePromise<$models.ChatRe
  * 也应该用返回值落库，否则断线时历史里只有半句话。
  */
 export function ChatStream($in: $models.ChatInput): $CancellablePromise<$models.ChatResult> {
-    return $Call.ByID(3684427019, $in);
+    return $Call.ByID(1496643759, $in);
 }
 
 /**
  * Enabled AI 功能是否启用。前端据此决定显不显示入口。
  */
 export function Enabled(): $CancellablePromise<boolean> {
-    return $Call.ByID(4097540566);
+    return $Call.ByID(51937882);
 }
 
 /**
  * Models 列举某个服务商的模型。
  */
 export function Models(provider: string): $CancellablePromise<string[] | null> {
-    return $Call.ByID(363488707, provider);
+    return $Call.ByID(228801935, provider);
 }
 
 /**
  * Providers 可选服务商（含本地探测结果）。
  */
 export function Providers(): $CancellablePromise<ai$0.ProviderInfo[] | null> {
-    return $Call.ByID(3254109461);
+    return $Call.ByID(1600854769);
 }
 
 /**
  * SaveSettings 保存设置（写用户目录 ai.json，0600）。
  */
 export function SaveSettings($in: $models.SaveSettingsInput): $CancellablePromise<void> {
-    return $Call.ByID(1912079229, $in);
+    return $Call.ByID(3021770889, $in);
 }
 
 /**
  * Settings 当前设置。
  */
 export function Settings(): $CancellablePromise<$models.AISettings> {
-    return $Call.ByID(3909909488);
+    return $Call.ByID(1506189468);
 }
 
 /**
@@ -97,5 +97,5 @@ export function Settings(): $CancellablePromise<$models.AISettings> {
  * 不支持工具调用而失败。这里直接发一条最小请求。
  */
 export function Test(provider: string): $CancellablePromise<$models.TestResult> {
-    return $Call.ByID(85138189, provider);
+    return $Call.ByID(3339061673, provider);
 }

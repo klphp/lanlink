@@ -23,26 +23,26 @@ import * as update$0 from "../update/models.js";
  * BindManager 后置绑定真实的 Manager。由 main 在 application.New 之后调用。
  */
 export function BindManager(m: update$0.Manager | null): $CancellablePromise<void> {
-    return $Call.ByID(3161368380, m);
+    return $Call.ByID(217622968, m);
 }
 
 /**
  * Check 手动检查一次更新。只查不装 —— 装不装由用户点按钮决定。
  */
 export function Check(): $CancellablePromise<update$0.Result | null> {
-    return $Call.ByID(2075158230);
+    return $Call.ByID(2456948522);
 }
 
 /**
  * Enabled 报告自更新是否在配置里启用。前端据此决定要不要显示「检查更新」。
  */
 export function Enabled(): $CancellablePromise<boolean> {
-    return $Call.ByID(211634691);
+    return $Call.ByID(3887466039);
 }
 
 /**
  * Install 执行更新。Windows 上下载并自动替换后重启；其它平台打开下载页。
  */
 export function Install(): $CancellablePromise<void> {
-    return $Call.ByID(3263011277);
+    return $Call.ByID(78912857);
 }

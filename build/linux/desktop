@@ -1,7 +1,7 @@
 [Desktop Entry]
 Version=1.0
 Name=LanLink
-Comment=Wails3 桌面应用模板（Vue3 + Tailwind + 内嵌本地服务 + 自更新）
+Comment=LanLink — LAN file sharing, clipboard sync, screen capture and remote control for PC
 # The Exec line includes %u to pass the URL to the application
 Exec=/usr/local/bin/lanlink %u
 Terminal=false

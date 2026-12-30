@@ -10,7 +10,7 @@ version: "0.1.0"
 section: "default"
 priority: "extra"
 maintainer: ${GIT_COMMITTER_NAME} <${GIT_COMMITTER_EMAIL}>
-description: "Wails3 桌面应用模板（Vue3 + Tailwind + 内嵌本地服务 + 自更新）"
+description: "LanLink — LAN file sharing, clipboard sync, screen capture and remote control for PC"
 vendor: "klphp"
 homepage: "https://wails.io"
 license: "MIT"

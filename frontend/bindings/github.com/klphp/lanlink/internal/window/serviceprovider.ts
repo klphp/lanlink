@@ -17,21 +17,21 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
  * 原来的左上角，看起来会往下偏。
  */
 export function CenterOnParent(): $CancellablePromise<void> {
-    return $Call.ByID(2302244972);
+    return $Call.ByID(789958760);
 }
 
 /**
  * Close 关闭指定窗口。
  */
 export function Close(name: string): $CancellablePromise<void> {
-    return $Call.ByID(3917075940, name);
+    return $Call.ByID(1479642648, name);
 }
 
 /**
  * Names 配置里定义的全部窗口名（前端可据此动态生成菜单）。
  */
 export function Names(): $CancellablePromise<string[] | null> {
-    return $Call.ByID(2147329840);
+    return $Call.ByID(1307399140);
 }
 
 /**
@@ -40,12 +40,12 @@ export function Names(): $CancellablePromise<string[] | null> {
  * 已打开则聚焦到前面，不会开出第二个。
  */
 export function Open(name: string): $CancellablePromise<void> {
-    return $Call.ByID(969560904, name);
+    return $Call.ByID(3671992452, name);
 }
 
 /**
  * Opened 当前已打开的窗口名。
  */
 export function Opened(): $CancellablePromise<string[] | null> {
-    return $Call.ByID(1341740745);
+    return $Call.ByID(2153527029);
 }

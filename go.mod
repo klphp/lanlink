@@ -1,4 +1,4 @@
-module github.com/klphp/template
+module github.com/klphp/lanlink
 
 go 1.26.10
 
