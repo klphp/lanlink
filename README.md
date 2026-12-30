@@ -12,26 +12,31 @@ machines on the same LAN.
 - **Device discovery** on the local network (mDNS), one-time pairing per device
 - **File sending** — pick a device, pick files (multi-select), done; no confirm dialog
 - **Shared folders** — each device shares its own directories (read / read-write / full)
-- **Clipboard history** — visible to all paired devices, 99 entries by default,
-  locked entries are never evicted; only the owner device can delete
+- **Clipboard history** — all paired devices can view and delete entries, 99 entries by default,
+  locked entries are never evicted
 - **Screen capture** of a remote device's display (per-display selection)
 - **Keyboard / mouse control** of a remote device
 - **MCP interface** (stdio + local HTTP) — structured `exec`, `fs.*`, `ui.tree`,
   `screenshot_*`, `node.list`, `job.*` tools, all addressed by a `node` parameter
 
-## Two switches, no leader
+## Permissions: two switches per device
 
-There is no host / master election and no failover. Every device carries its own
-two settings, always editable only on the device itself:
+Each device has two switches of its own, and only that device can change them.
 
-| Setting | Values | Meaning |
-|---|---|---|
-| Config edit permission | `self` (default) / `follow` | `follow` lets other paired devices change this device's settings |
-| Operation permission | `allow` (default) / `deny` | the master switch: `deny` rejects every remote operation, config edits included |
+- **Operation permission**: Allow / Deny. The master switch.
+  - Allow: paired devices may send it files, take screenshots, control its keyboard and mouse, and change its settings.
+  - Deny: all of the above are refused.
+- **Settings permission**: Own / Follow.
+  - Own: only this device can change its settings.
+  - Follow: paired devices may change its settings remotely, but only while its operation permission is Allow.
 
-An edit sent from another device takes effect only when **operation permission is
-`allow` and config edit permission is `follow`**. Otherwise it is refused with a
-reason naming the sending device.
+In practice that is three cases:
+
+- Allow + Own: normal use. Others can operate this device; settings stay under local control.
+- Allow + Follow: fully handed over. Others can both operate it and change its settings.
+- Deny: nothing remote gets through, not even settings changes (Follow or not).
+
+There is no host or master: any device can operate any other, nothing needs to be elected.
 
 ## Status
 
