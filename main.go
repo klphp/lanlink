@@ -535,6 +535,14 @@ func main() {
 			// Accessory：不进 Dock、不出菜单栏应用菜单，只在菜单栏留托盘图标。
 			ActivationPolicy: application.ActivationPolicyAccessory,
 		},
+		// Windows/Linux 同样要「关最后一个窗口不退出」：默认行为是 PostQuitMessage
+		// 直接退进程，托盘常驻失效。
+		Windows: application.WindowsOptions{
+			DisableQuitOnLastWindowClosed: true,
+		},
+		Linux: application.LinuxOptions{
+			DisableQuitOnLastWindowClosed: true,
+		},
 	}
 
 	// ── 禁止多开（单实例）──

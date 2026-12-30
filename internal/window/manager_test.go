@@ -86,6 +86,7 @@ func TestCloseWindowDoesNotQuitApp(t *testing.T) {
 	// 去掉行尾注释再判，避免注释里的 false 被当成真开关
 	lines := strings.Split(src, "\n")
 	hasFalse := false
+	hasDisableQuitLastWindow := false
 	for _, ln := range lines {
 		code := ln
 		if i := strings.Index(code, "//"); i >= 0 {
@@ -97,9 +98,15 @@ func TestCloseWindowDoesNotQuitApp(t *testing.T) {
 		if strings.Contains(code, "ApplicationShouldTerminateAfterLastWindowClosed: false") {
 			hasFalse = true
 		}
+		if strings.Contains(code, "DisableQuitOnLastWindowClosed: true") {
+			hasDisableQuitLastWindow = true
+		}
 	}
 	if !hasFalse {
 		t.Fatal("main.go 里没找到 ApplicationShouldTerminateAfterLastWindowClosed: false（写法变了？）")
+	}
+	if !hasDisableQuitLastWindow {
+		t.Fatal("main.go 里没找到 Windows/Linux 的 DisableQuitOnLastWindowClosed: true：Windows/Linux 关掉最后一个窗口会直接退出（PostQuitMessage），托盘常驻失效；写法变了也要报出来")
 	}
 	// 启动不该自动开主窗口
 	if strings.Contains(src, "windowManager.Main()") {
