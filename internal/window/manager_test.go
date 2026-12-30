@@ -6,15 +6,20 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
 	"github.com/klphp/lanlink/internal/config"
 )
 
-// 这个文件守两件事：
+// 这个文件守三件事：
 //
 //  1. 主窗口的认定规则（MainWindowName / isMainWindow 两边一致）
 //  2. 托盘常驻之后「关窗口不再退出应用」——这是真机上也很难一眼看出的
 //     默认行为变更：一旦有人把 Quit() 或 ApplicationShouldTerminateAfterLastWindowClosed
 //     改回 true，进程会在关掉设置窗口后静默消失，而单测照样全绿。
+//  3. 解析父窗口时不能把「正在打开的那个窗口自己」当父窗口。托盘常驻下
+//     没有别的窗口时 Current() 返回的正是它自己，不排除就是
+//     attachChildWindow(self, self)，AppKit 直接 SIGSEGV（P0，真机复现过）。
 
 func cfgWith(windows map[string]config.Window) config.WindowsConfig {
 	return config.WindowsConfig{Windows: windows}
@@ -99,5 +104,91 @@ func TestCloseWindowDoesNotQuitApp(t *testing.T) {
 	// 启动不该自动开主窗口
 	if strings.Contains(src, "windowManager.Main()") {
 		t.Fatal("启动不该调用 windowManager.Main()：托盘常驻，启动只出托盘图标")
+	}
+}
+
+// fakeWindow 只为 Name() 存在：application.Window 接口有几十个方法，
+// resolveParent 只用到 Name()。内嵌 nil 接口提供其余方法，测试里若误调别的
+// 会直接 nil panic，正好暴露用了不该用的方法。
+type fakeWindow struct {
+	application.Window
+	name string
+}
+
+func (f *fakeWindow) Name() string { return f.name }
+
+// 托盘常驻：main 没打开时打开 settings，Current() 返回的正是 settings 自己。
+// 这是 P0 崩溃点 —— resolveParent 必须返回 nil（Open 走「退化成普通窗口」
+// 分支），绝不能把 self 当父窗口（attachChildWindow(self, self) → SIGSEGV）。
+func TestResolveParentExcludesSelfWhenMainNotOpen(t *testing.T) {
+	settings := &fakeWindow{name: "settings"}
+	def := config.Window{Title: "设置", Modal: true, Parent: "main"}
+	m := &Manager{
+		cfg:           cfgWith(map[string]config.Window{"settings": def}),
+		open:          map[string]application.Window{"settings": settings},
+		currentWindow: func() application.Window { return settings },
+	}
+
+	if got := m.resolveParent(def, settings); got != nil {
+		t.Fatalf("父窗口不能是窗口自己（拿到 %q），否则 attachChildWindow(self, self) 会崩", got.Name())
+	}
+}
+
+// main 开着时，settings 仍按原样挂成 main 的子窗口（modal 遮罩行为不变）。
+func TestResolveParentUsesMainWhenOpen(t *testing.T) {
+	mainWin := &fakeWindow{name: "main"}
+	settings := &fakeWindow{name: "settings"}
+	def := config.Window{Title: "设置", Modal: true, Parent: "main"}
+	m := &Manager{
+		cfg:           cfgWith(map[string]config.Window{"main": {Title: "LanLink", Main: true}, "settings": def}),
+		open:          map[string]application.Window{"main": mainWin, "settings": settings},
+		currentWindow: func() application.Window { return settings },
+	}
+
+	got := m.resolveParent(def, settings)
+	if got == nil {
+		t.Fatal("main 开着时 settings 必须挂成它的子窗口")
+	}
+	if got.Name() != "main" {
+		t.Fatalf("父窗口应为 main，拿到 %q", got.Name())
+	}
+}
+
+// 配置的 parent 指向自己、且没有别的窗口时，同样不能把 self 交出去。
+func TestResolveParentExcludesSelfAsExplicitParent(t *testing.T) {
+	settings := &fakeWindow{name: "settings"}
+	def := config.Window{Title: "设置", Modal: true, Parent: "settings"}
+	m := &Manager{
+		cfg:           cfgWith(map[string]config.Window{"settings": def}),
+		open:          map[string]application.Window{"settings": settings},
+		currentWindow: func() application.Window { return settings },
+	}
+
+	if got := m.resolveParent(def, settings); got != nil {
+		t.Fatalf("显式 parent 就是自己时也要排除，拿到 %q", got.Name())
+	}
+}
+
+// 兜底遍历 m.open 时也要跳过自己：托盘常驻下 open 里只有 settings，
+// 这条兜底不排除的话会把 self 重新捡回来，前面的排除全白做。
+func TestResolveParentFallbackSkipsSelf(t *testing.T) {
+	settings := &fakeWindow{name: "settings"}
+	clipboard := &fakeWindow{name: "clipboard"}
+	def := config.Window{Title: "设置", Modal: true}
+	m := &Manager{
+		cfg: cfgWith(map[string]config.Window{
+			"settings":  def,
+			"clipboard": {Title: "剪贴板历史"},
+		}),
+		open: map[string]application.Window{
+			"settings":  settings,
+			"clipboard": clipboard,
+		},
+		currentWindow: func() application.Window { return nil }, // 没有活动窗口，只能走兜底
+	}
+
+	got := m.resolveParent(def, settings)
+	if got == nil || got.Name() != "clipboard" {
+		t.Fatalf("兜底应挑到 clipboard（不能挑到 settings 自己），拿到 %v", got)
 	}
 }
