@@ -10,6 +10,7 @@ import { Check, Loader2, Download, AlertCircle, CheckCircle2, Languages } from "
 import { setTheme, useTheme, type ThemeMode } from "../composables/useTheme";
 import { useI18n } from "../i18n";
 import LocalSettingsPanel from "./LocalSettingsPanel.vue";
+import DevicePairingPanel from "./DevicePairingPanel.vue";
 
 type AppInfo = {
   name: string;
@@ -144,6 +145,9 @@ async function installUpdate() {
   <div class="mx-auto max-w-md space-y-4 p-6">
     <!-- ── 本机设置 ── -->
     <LocalSettingsPanel />
+
+    <!-- ── 设备与配对 ── -->
+    <DevicePairingPanel />
 
     <!-- ── 外观 ── -->
     <div class="rounded-lg border border-border bg-card p-6">
