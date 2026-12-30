@@ -50,6 +50,19 @@ windows:
     modal: true
     parent: main
 
+  # 剪贴板历史窗口：独立于主窗口存活（不设 modal/parent），
+  # 托盘「查看共享剪贴板内容」打开它；同时只允许开一个。
+  clipboard:
+    title: 剪贴板历史
+    width: 720
+    height: 560
+    minWidth: 560
+    minHeight: 400
+    url: /?view=clipboard
+    frameless: true
+    resizable: true
+    singleton: true
+
   # 关于窗口：固定尺寸、不可调整
   about:
     title: 关于

@@ -479,11 +479,17 @@ func main() {
 			trayMu.Unlock()
 		}
 		return tray.Model{
-			OnlineCount: online,
-			Devices:     devs,
+			OnlineCount:      online,
+			Devices:          devs,
+			ClipboardEnabled: true,
 			OnOpenSettings: func() {
 				if err := windowManager.Open("settings"); err != nil {
 					slog.Error("托盘打开设置窗口失败", "err", err)
+				}
+			},
+			OnViewClipboard: func() {
+				if err := windowManager.Open("clipboard"); err != nil {
+					slog.Error("托盘打开剪贴板窗口失败", "err", err)
 				}
 			},
 			OnCaptureDisplay: func(device, displayID string) {
