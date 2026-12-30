@@ -89,19 +89,19 @@ async function removeDir(d: SharedDir) {
 }
 
 // ── 新增 ──
-const newPath = ref("");
 const newAccess = ref<Access>("ro");
 const adding = ref(false);
 const addError = ref("");
 
-async function addDir() {
+// 选择目录：弹系统目录选择框，非空就用当前所选权限直接添加；取消（空串）什么都不做
+async function chooseDir() {
   if (adding.value) return;
   adding.value = true;
   addError.value = "";
   try {
-    // 路径原样传给后端，格式与是否存在都由后端判断
-    await LanlinkService.AddSharedDir(newPath.value, newAccess.value);
-    newPath.value = "";
+    const picked = await LanlinkService.PickSharedDir();
+    if (!picked) return;
+    await LanlinkService.AddSharedDir(picked, newAccess.value);
     await load();
   } catch (e) {
     addError.value = formatError(e);
@@ -129,10 +129,6 @@ onMounted(load);
         @click="load"
       />
     </div>
-
-    <p class="mb-3 text-xs text-muted-foreground">
-      {{ t("settings.shared.hint") }}
-    </p>
 
     <div v-if="loadError" class="mb-2 text-xs text-destructive">
       {{ loadError }}
@@ -191,17 +187,9 @@ onMounted(load);
       </div>
     </div>
 
-    <!-- 新增一行：输入路径 + 选权限 + 添加 -->
+    <!-- 新增一行：选权限 + 选择目录（选完直接添加） -->
     <div class="mt-4 rounded-md border border-border/70 p-3">
       <div class="flex flex-wrap items-center gap-2">
-        <input
-          v-model="newPath"
-          type="text"
-          class="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs"
-          :placeholder="t('settings.shared.pathPlaceholder')"
-          :disabled="adding"
-          @keyup.enter="addDir"
-        />
         <UFieldGroup class="shrink-0">
           <UButton
             v-for="a in accessOptions"
@@ -221,8 +209,8 @@ onMounted(load);
           variant="solid"
           class="shrink-0 whitespace-nowrap"
           :loading="adding"
-          :label="adding ? t('settings.shared.working') : t('settings.shared.add')"
-          @click="addDir"
+          :label="t('settings.shared.choose')"
+          @click="chooseDir"
         />
       </div>
       <div v-if="addError" class="mt-2 text-xs text-destructive">
