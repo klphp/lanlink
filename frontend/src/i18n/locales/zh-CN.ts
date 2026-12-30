@@ -17,6 +17,7 @@ export const zhCN: Record<string, string> = {
   "nav.docs": "文档",
   "nav.settings": "设置",
   "nav.about": "关于",
+  "nav.clipboard": "剪贴板历史",
 
   // ── 标题栏 ──
   "titlebar.settings": "设置",
@@ -83,6 +84,26 @@ export const zhCN: Record<string, string> = {
   "settings.pairing.confirmPair": "确认配对",
   "settings.pairing.cancel": "取消",
 
+  // ── 剪贴板历史窗口 ──
+  "clipboard.stats": "共 {n} 条（已锁定 {m} 条，上限 {limit}）",
+  "clipboard.clear": "清空",
+  "clipboard.clearConfirmHint": "只清未锁定的条目，锁定的会保留。",
+  "clipboard.clearConfirm": "确认清空",
+  "clipboard.clearing": "清空中…",
+  "clipboard.cancel": "取消",
+  "clipboard.keptNotice": "已保留 {n} 条已锁定",
+  "clipboard.empty": "还没有剪贴板历史。",
+  "clipboard.emptyText": "（空文本）",
+  "clipboard.lock": "锁定",
+  "clipboard.unlock": "解锁",
+  "clipboard.lockedTag": "已锁定",
+  "clipboard.remove": "删除",
+  "clipboard.kindText": "文本",
+  "clipboard.kindImage": "图片",
+  "clipboard.imageAlt": "剪贴板图片",
+  "clipboard.imageUnavailable": "图片内容不可用",
+  "clipboard.retry": "重试",
+
   // ── 设置 · 更新 ──
   "settings.update": "软件更新",
   "settings.updateIdle": "检查是否有新版本可用。",
@@ -127,6 +148,15 @@ export const zhCN: Record<string, string> = {
   "err.pair.unpairFailed": "解除配对失败，原因见日志。",
   "err.lanlink.deviceNotFound": "找不到这台设备，可能已经离线，刷新一下再试。",
   "err.lanlink.unavailable": "服务还没准备好，稍后再试。",
+  "err.clipboard.notFound": "这条记录已经不在了，可能已被删除。",
+  "err.clipboard.deleteFailed": "删除这条记录失败。",
+  "err.clipboard.clearFailed": "清空剪贴板历史失败。",
+  "err.clipboard.lockFailed": "锁定或解锁这条记录失败。",
+  "err.clipboard.limitFailed": "剪贴板上限没有应用成功。",
+  "err.clipboard.permissionDenied": "本机操作权限为禁止，这次剪贴板同步被拒绝。",
+  "err.settings.unavailable": "本机设置暂时读不到，稍后再试。",
+  "err.settings.readFailed": "读本机设置失败，设置文件可能损坏了。",
+  "err.settings.updateFailed": "保存本机设置失败。",
 
   "about.title": "关于",
   "about.version": "版本",

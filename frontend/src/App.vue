@@ -28,6 +28,7 @@ import TitleBar from "./components/TitleBar.vue";
 import AppSidebar from "./components/AppSidebar.vue";
 import SettingsView from "./components/SettingsView.vue";
 import AboutView from "./components/AboutView.vue";
+import ClipboardHistoryView from "./components/ClipboardHistoryView.vue";
 
 type AppInfo = {
   name: string;
@@ -96,6 +97,7 @@ async function onMaskClick() {
 const title = computed(() => {
   if (view.value === "settings") return t("nav.settings");
   if (view.value === "about") return t("nav.about");
+  if (view.value === "clipboard") return t("nav.clipboard");
   return appInfo.value?.name ?? t("app.name");
 });
 
@@ -250,6 +252,7 @@ async function openWindow(name: string) {
     >
       <SettingsView v-if="view === 'settings'" :info="appInfo" />
       <AboutView v-else-if="view === 'about'" :info="appInfo" />
+      <ClipboardHistoryView v-else-if="view === 'clipboard'" />
       <div v-else class="grid h-full place-items-center text-sm text-muted-foreground">
         未知视图：{{ view }}
       </div>
