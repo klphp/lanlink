@@ -83,14 +83,13 @@ export const zhCN: Record<string, string> = {
 
   // ── 设置 · 共享目录 ──
   "settings.shared.title": "共享目录",
-  "settings.shared.hint": "共享出来的目录，别的设备按这里选的权限访问。",
   "settings.shared.refresh": "刷新",
   "settings.shared.refreshing": "刷新中…",
   "settings.shared.empty": "还没有共享任何目录。",
   "settings.shared.remove": "移除",
   "settings.shared.add": "添加",
+  "settings.shared.choose": "选择目录",
   "settings.shared.working": "处理中…",
-  "settings.shared.pathPlaceholder": "目录路径，以 ~/ 开头，例如 ~/Documents",
   "settings.shared.access.ro": "只读",
   "settings.shared.access.rw": "读写",
   "settings.shared.access.modify": "可改",
@@ -198,6 +197,8 @@ export const zhCN: Record<string, string> = {
   "err.shared.accessDenied": "这个共享目录的权限不允许这次操作。",
   "err.shared.permissionDenied": "本机操作权限为禁止，这次共享请求被拒绝了。",
   "err.shared.badRequest": "请求内容不完整，这次共享操作被拒绝了。",
+  "err.shared.outsideHome": "只能共享家目录下的目录。",
+  "err.shared.pickFailed": "打开目录选择框失败了，稍后再试。",
 
   "err.mcp.startFailed": "MCP 接口没能启动，端口可能被占用了。",
   "err.mcp.permissionDenied": "本机操作权限为禁止，这次 MCP 调用被拒绝了。",

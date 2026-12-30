@@ -170,6 +170,18 @@ export function PairWith(code: string, deviceID: string): $CancellablePromise<vo
 }
 
 /**
+ * PickSharedDir 弹出系统目录选择框，返回选中的目录（~/ 开头写法）。
+ * 
+ * 用户取消返回 ("", nil)，界面不报错；选中目录不在家目录下返回
+ * err.shared.outsideHome，绝不把绝对路径交给前端或写进 shared.json。
+ * 对话框依赖 Wails 应用已就绪：application.Get() 为 nil 时返回
+ * err.shared.unavailable，不 panic。
+ */
+export function PickSharedDir(): $CancellablePromise<string> {
+    return $Call.ByID(3954261323);
+}
+
+/**
  * RemoteDisplays 取对方设备的显示器列表（走可信通道 screen.displays）。
  */
 export function RemoteDisplays(deviceID: string): $CancellablePromise<$models.Display[] | null> {

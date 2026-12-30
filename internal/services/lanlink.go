@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wailsapp/wails/v3/pkg/application"
+
 	"github.com/klphp/lanlink/internal/clipboard"
 	"github.com/klphp/lanlink/internal/discovery"
 	"github.com/klphp/lanlink/internal/input"
@@ -51,6 +53,8 @@ var (
 	ErrSharedListFailed = errors.New("err.shared.listFailed")
 	// ErrSharedUpdateFailed 增 / 改 / 删共享目录失败（原因里点名路径或字段）。
 	ErrSharedUpdateFailed = errors.New("err.shared.updateFailed")
+	// ErrSharedPickFailed 打开系统目录选择框失败（不是用户取消）。
+	ErrSharedPickFailed = errors.New("err.shared.pickFailed")
 )
 
 // Device 界面看的一台设备：发现层的在线状态 + 配对记录的状态合并成一条。
@@ -191,6 +195,45 @@ func (s *LanlinkService) SetSharedDirAccess(path string, access string) error {
 		return fmt.Errorf("%w: %w", ErrSharedUpdateFailed, err)
 	}
 	return nil
+}
+
+// PickSharedDir 弹出系统目录选择框，返回选中的目录（~/ 开头写法）。
+//
+// 用户取消返回 ("", nil)，界面不报错；选中目录不在家目录下返回
+// err.shared.outsideHome，绝不把绝对路径交给前端或写进 shared.json。
+// 对话框依赖 Wails 应用已就绪：application.Get() 为 nil 时返回
+// err.shared.unavailable，不 panic。
+func (s *LanlinkService) PickSharedDir() (string, error) {
+	if s == nil {
+		return "", ErrSharedUnavailable
+	}
+	app := application.Get()
+	if app == nil {
+		return "", ErrSharedUnavailable
+	}
+	dlg := app.Dialog.OpenFile()
+	dlg.CanChooseDirectories(true)
+	dlg.CanChooseFiles(false)
+	dlg.SetTitle("选择要共享的目录")
+	// 应用是托盘形态（accessory），不挂窗口的话对话框可能不前置
+	if w := app.Window.Current(); w != nil {
+		dlg.AttachToWindow(w)
+	}
+	abs, err := dlg.PromptForSingleSelection()
+	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "cancel") {
+			return "", nil
+		}
+		return "", fmt.Errorf("%w: %w", ErrSharedPickFailed, err)
+	}
+	if strings.TrimSpace(abs) == "" {
+		return "", nil
+	}
+	home, err := shared.ToHomePath(abs)
+	if err != nil {
+		return "", err
+	}
+	return home, nil
 }
 
 // Display 对方设备的一块显示器（服务层视图，供界面用）。
