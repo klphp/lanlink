@@ -21,6 +21,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,7 +47,9 @@ type Advertisement struct {
 	ID       string // 设备唯一 ID
 	Name     string // 设备显示名
 	Version  string // 协议版本，空则用 ProtocolVersion
-	Port     int    // 服务端口；0 表示端口还没定（本轮如此），不广播
+	Port     int    // 服务端口（可信通道实际监听端口）；0 表示端口还没定，不广播
+	// PairPort 配对端口（配对码服务实际监听端口）；0 表示不广播（对端退回默认端口）
+	PairPort int
 	Instance string // 服务实例名，空则由 Name+ID 生成
 }
 
@@ -56,7 +59,11 @@ func (a Advertisement) TXT() []string {
 	if ver == "" {
 		ver = ProtocolVersion
 	}
-	return BuildTXT(a.ID, a.Name, ver)
+	txt := BuildTXT(a.ID, a.Name, ver)
+	if a.PairPort > 0 {
+		txt = append(txt, "pport="+strconv.Itoa(a.PairPort))
+	}
+	return txt
 }
 
 // Transport 抽象 mDNS 的收发。真实实现是 mdnsTransport，单测用假实现。
@@ -334,11 +341,17 @@ func newUUID() (string, error) {
 // ── 真实 mDNS 实现 ─────────────────────────────────────────
 
 // logAdapter 把 go 标准库 log 的行转进 slog，mdns 内部的告警不丢。
+// 「Failed to listen to both unicast and multicast on IPv6」是无 IPv6 组播的
+// 机器每轮查询都会刷的一条噪声（只关 IPv6 查询后它仍会出现一次），压到 debug。
 type logAdapter struct{ log *slog.Logger }
 
 func (l logAdapter) Write(p []byte) (int, error) {
 	if msg := strings.TrimSpace(string(p)); msg != "" {
-		l.log.Warn("mdns", "msg", msg)
+		lvl := slog.LevelWarn
+		if strings.Contains(msg, "Failed to listen to both unicast and multicast on IPv6") {
+			lvl = slog.LevelDebug
+		}
+		l.log.Log(context.Background(), lvl, "mdns", "msg", msg)
 	}
 	return len(p), nil
 }

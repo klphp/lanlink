@@ -8,6 +8,7 @@ package discovery
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ type Peer struct {
 	Name     string    `json:"name"`
 	Addr     string    `json:"addr"`
 	Port     int       `json:"port"`
+	PairPort int       `json:"pairPort,omitempty"` // 对方配对端口（TXT pport；0 = 用默认端口）
 	LastSeen time.Time `json:"lastSeen"`
 	Online   bool      `json:"online"`
 }
@@ -33,11 +35,12 @@ type record struct {
 
 // announcement 校验通过的宣告内容。
 type announcement struct {
-	ID      string
-	Name    string
-	Version string
-	Addr    string
-	Port    int
+	ID       string
+	Name     string
+	Version  string
+	Addr     string
+	Port     int
+	PairPort int
 }
 
 // parseTXT 从 TXT 记录里取 id / name / ver。
@@ -66,6 +69,11 @@ func parseTXT(txt []string) (announcement, error) {
 	a.ID = kv["id"]
 	a.Name = kv["name"]
 	a.Version = kv["ver"]
+	if v := kv["pport"]; v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 && n < 65536 {
+			a.PairPort = n
+		}
+	}
 	return a, nil
 }
 
@@ -104,19 +112,23 @@ func (r *registry) observe(a announcement, now time.Time) bool {
 			Name:     a.Name,
 			Addr:     a.Addr,
 			Port:     a.Port,
+			PairPort: a.PairPort,
 			LastSeen: now,
 			Online:   true,
 		}
 		return true
 	}
 
-	changed := !old.Online || old.Name != a.Name || old.Addr != a.Addr || old.Port != a.Port
+	changed := !old.Online || old.Name != a.Name || old.Addr != a.Addr || old.Port != a.Port || old.PairPort != a.PairPort
 	old.Name = a.Name
 	if a.Addr != "" {
 		old.Addr = a.Addr
 	}
 	if a.Port != 0 {
 		old.Port = a.Port
+	}
+	if a.PairPort != 0 {
+		old.PairPort = a.PairPort
 	}
 	if now.After(old.LastSeen) {
 		old.LastSeen = now

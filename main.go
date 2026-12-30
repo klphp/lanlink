@@ -102,6 +102,9 @@ func main() {
 		svcIdent      *pair.Identity
 		svcPairing    *pair.Pairing
 		svcFallbackNm string
+		// 可信通道 / 配对服务的实际监听端口（首选端口被占时回退过，与默认不同）。
+		svcTrustPort int
+		svcPairPort  int
 		// 跨机截屏：本机截屏服务 + 发起方客户端（可信通道 screen.*）。
 		svcShot      *screenshot.Service
 		svcRemoteCli *remote.Client
@@ -179,14 +182,16 @@ func main() {
 			svcPeers = pstore
 			svcIdent = ident
 			svcFallbackNm = devName
+			svcTrustPort = pserver.Port()
 			// 配对服务端（一次性文本码）：独立端口，起不来只影响配对码，
 			// 可信通道与其余功能照旧。
-			if pr := pair.NewPairing(ident, pstore, pair.PairingOptions{Name: devName}); pr != nil {
+			if pr := pair.NewPairing(ident, pstore, pair.PairingOptions{Name: devName, TrustPort: pserver.Port()}); pr != nil {
 				if err := pr.Start(); err != nil {
 					slog.Warn("配对端口启动失败（配对码不可用，其余不受影响）", "err", err)
 				} else {
 					defer pr.Close()
 					svcPairing = pr
+					svcPairPort = pr.Port()
 					slog.Info("配对服务已启动", "port", pr.Port())
 				}
 			}
@@ -364,7 +369,7 @@ func main() {
 
 			// 发现层广播真实监听端口（TXT 仍带 id/name/ver）。
 			stopAdv, aerr := disc.Advertise(discovery.Advertisement{
-				ID: deviceID, Name: devName, Port: pserver.Port(),
+				ID: deviceID, Name: devName, Port: pserver.Port(), PairPort: svcPairPort,
 			})
 			if aerr != nil {
 				slog.Warn("mDNS 广播失败，对方会发现不到这台设备", "err", aerr)
@@ -463,6 +468,7 @@ func main() {
 	// 界面门面：直接拿 main 里已经构造好的四层实例（不另开第二份 Store）。
 	lanlinkSvc := services.NewLanlinkService(settingsStore, svcDisc, svcClip, svcSyncer, svcSender, svcPeers)
 	lanlinkSvc.AttachPairing(svcIdent, svcPairing, svcFallbackNm)
+	lanlinkSvc.SetTrustPort(svcTrustPort)
 	lanlinkSvc.AttachScreenshot(svcShot, svcRemoteCli)
 	lanlinkSvc.AttachInput(svcInputCli)
 	lanlinkSvc.AttachShared(svcSharedStore)

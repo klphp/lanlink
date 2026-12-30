@@ -20,9 +20,49 @@ import (
 // 错误文本直接带给对方 —— 只放对外可读的原因，不要放本机路径之类的细节。
 type HandlerFunc func(ctx context.Context, body json.RawMessage) (any, error)
 
-// DefaultPort 配对通道的固定监听端口（TCP，所有设备一致，mDNS 的 SRV 记录
-// 也广播这个端口）。下一轮若做端口冲突退避再从这里让出。
+// DefaultPort 配对通道的首选监听端口（TCP，所有设备一致；mDNS 的 SRV 记录
+// 广播实际端口）。首选端口被系统保留或占用时 Start 从它起向后回退到第一个
+// 可绑定的端口；全部不可用再交给系统分配。
 const DefaultPort = 47531
+
+// PortFallbackSpan 从首选端口起最多尝试多少个端口（含首选）。
+const PortFallbackSpan = 20
+
+// listenWithFallback 从 preferred 起依次尝试绑定，返回第一个成功的监听器与
+// 实际端口。preferred<=0 直接交给系统分配。候选用完仍失败时再交给系统分配；
+// 连系统分配也失败才返回错误（附首个错误说明原因）。
+func listenWithFallback(preferred int) (net.Listener, int, error) {
+	if preferred <= 0 {
+		ln, err := net.Listen("tcp", ":0")
+		if err != nil {
+			return nil, 0, err
+		}
+		return ln, listenerPort(ln), nil
+	}
+	var firstErr error
+	for i := 0; i < PortFallbackSpan; i++ {
+		p := preferred + i
+		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", p))
+		if err == nil {
+			return ln, p, nil
+		}
+		if firstErr == nil {
+			firstErr = err
+		}
+	}
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		return nil, 0, fmt.Errorf("端口 %d 起 %d 个候选都监听失败（首个错误：%v）", preferred, PortFallbackSpan, firstErr)
+	}
+	return ln, listenerPort(ln), nil
+}
+
+func listenerPort(ln net.Listener) int {
+	if a, ok := ln.Addr().(*net.TCPAddr); ok {
+		return a.Port
+	}
+	return 0
+}
 
 // 通道协议版本，写进 ping 响应，与 discovery 的 TXT ver 口径一致。
 const ProtocolVersion = "1"
@@ -103,19 +143,21 @@ func NewServer(ident *Identity, peers *Peers, opts ServerOptions) (*Server, erro
 	}, nil
 }
 
-// Start 监听并开始受理连接。s.port 为 0（仅测试传 Port<0）时由系统挑端口。
+// Start 监听并开始受理连接。s.port 是首选端口（小于 0 表示交给系统分配），
+// 绑不上时向后回退（listenWithFallback）。
 func (s *Server) Start() error {
-	ln, err := net.Listen("tcp", fmt.Sprintf(":%d", s.port))
+	ln, port, err := listenWithFallback(s.port)
 	if err != nil {
 		return fmt.Errorf("监听配对端口 %d 失败：%w", s.port, err)
 	}
 	s.mu.Lock()
 	s.ln = ln
-	if a, ok := ln.Addr().(*net.TCPAddr); ok {
-		s.actual = a.Port
-	}
+	s.actual = port
 	s.mu.Unlock()
 
+	if s.port > 0 && port != s.port {
+		s.log.Info("首选配对通道端口不可用，已回退", "wanted", s.port, "port", port)
+	}
 	s.log.Info("配对通道已启动", "port", s.Port())
 	s.wg.Add(1)
 	go s.acceptLoop()

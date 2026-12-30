@@ -55,6 +55,8 @@ type pairingRequest struct {
 	Code string `json:"code"`
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// TrustPort 发起方可信通道的实际监听端口（对端据此记地址）。
+	TrustPort int `json:"trustPort,omitempty"`
 }
 
 // pairingResponse 一行 JSON 配对响应。
@@ -65,14 +67,18 @@ type pairingResponse struct {
 	ID     string `json:"id,omitempty"`
 	Name   string `json:"name,omitempty"`
 	PubKey string `json:"pubKey,omitempty"`
+	// TrustPort 应答方可信通道的实际监听端口。
+	TrustPort int `json:"trustPort,omitempty"`
 }
 
 // PairingOptions 构造选项。
 type PairingOptions struct {
 	// Name 本机显示名（回给对端，写进对端 peers.json）。
 	Name string
-	// Port 0 = DefaultPairingPort；-1 = 系统分配（仅测试用）。
+	// Port 0 = DefaultPairingPort（绑不上会自动向后回退）；-1 = 系统分配（仅测试用）。
 	Port int
+	// TrustPort 本机可信通道的实际监听端口（随配对响应告诉对方，对方据此记地址）。
+	TrustPort int
 	// Now 时钟（测试可注入；nil 用 time.Now）。
 	Now func() time.Time
 	// Logger nil 用 slog.Default()。
@@ -85,6 +91,7 @@ type Pairing struct {
 	peers  *Peers
 	name   string
 	port   int
+	trust  int // 可信通道实际端口（写进配对响应）
 	now    func() time.Time
 	logger *slog.Logger
 
@@ -104,6 +111,7 @@ func NewPairing(ident *Identity, peers *Peers, opts PairingOptions) *Pairing {
 		peers:  peers,
 		name:   opts.Name,
 		port:   opts.Port,
+		trust:  opts.TrustPort,
 		now:    opts.Now,
 		logger: opts.Logger,
 	}
@@ -116,26 +124,25 @@ func NewPairing(ident *Identity, peers *Peers, opts PairingOptions) *Pairing {
 	return p
 }
 
-// Start 开始监听（幂等：已监听直接返回）。
+// Start 开始监听（幂等：已监听直接返回）。端口绑不上时向后回退。
 func (p *Pairing) Start() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ln != nil {
 		return nil
 	}
-	addr := ""
-	if p.port >= 0 {
-		port := p.port
-		if port == 0 {
-			port = DefaultPairingPort
-		}
-		addr = net.JoinHostPort("", strconv.Itoa(port))
+	preferred := p.port
+	if preferred == 0 {
+		preferred = DefaultPairingPort
 	}
-	ln, err := net.Listen("tcp", addr)
+	ln, port, err := listenWithFallback(preferred)
 	if err != nil {
 		return fmt.Errorf("配对端口监听失败：%w", err)
 	}
 	p.ln = ln
+	if p.port >= 0 && p.port != 0 && port != p.port {
+		p.logger.Info("首选配对端口不可用，已回退", "wanted", p.port, "port", port)
+	}
 	p.wg.Add(1)
 	go p.acceptLoop(ln)
 	return nil
@@ -149,6 +156,14 @@ func (p *Pairing) Port() int {
 		return 0
 	}
 	return p.ln.Addr().(*net.TCPAddr).Port
+}
+
+// SetTrustPort 设置本机可信通道的实际监听端口（Start 之前调；随配对响应
+// 告诉对方，对方据此写进它那份 peers.json）。
+func (p *Pairing) SetTrustPort(port int) {
+	p.mu.Lock()
+	p.trust = port
+	p.mu.Unlock()
 }
 
 // Close 停止监听并等连接处理收尾。
@@ -248,7 +263,11 @@ func (p *Pairing) serveConn(raw net.Conn) {
 	host, _, splitErr := net.SplitHostPort(raw.RemoteAddr().String())
 	addr := ""
 	if splitErr == nil {
-		addr = net.JoinHostPort(host, strconv.Itoa(DefaultPort))
+		port := DefaultPort
+		if req.TrustPort > 0 {
+			port = req.TrustPort
+		}
+		addr = net.JoinHostPort(host, strconv.Itoa(port))
 	}
 	peer := Peer{
 		ID:     req.ID,
@@ -265,10 +284,11 @@ func (p *Pairing) serveConn(raw net.Conn) {
 	p.logger.Info("配对成功", "peer", req.Name, "peerID", req.ID)
 
 	p.writeResp(tc, pairingResponse{
-		OK:     true,
-		ID:     p.ident.ID,
-		Name:   p.name,
-		PubKey: base64.StdEncoding.EncodeToString(p.ident.PublicKey),
+		OK:        true,
+		ID:        p.ident.ID,
+		Name:      p.name,
+		PubKey:    base64.StdEncoding.EncodeToString(p.ident.PublicKey),
+		TrustPort: p.trust,
 	})
 }
 
@@ -334,6 +354,12 @@ func PairWithCode(ctx context.Context, host string, ident *Identity, peers *Peer
 
 // PairAt 与 PairWithCode 相同，但直接指定对端配对地址（host:port，测试用）。
 func PairAt(ctx context.Context, addr string, ident *Identity, peers *Peers, code string, name string) (Peer, error) {
+	return PairAtWithPort(ctx, addr, ident, peers, code, name, 0)
+}
+
+// PairAtWithPort 同 PairAt，并告诉对方「本机可信通道实际监听端口」（随请求
+// 上行，对方据此写进它那份 peers.json；0 表示默认端口）。
+func PairAtWithPort(ctx context.Context, addr string, ident *Identity, peers *Peers, code string, name string, localTrustPort int) (Peer, error) {
 	if code == "" {
 		return Peer{}, ErrBadCode
 	}
@@ -371,7 +397,7 @@ func PairAt(ctx context.Context, addr string, ident *Identity, peers *Peers, cod
 		return Peer{}, fmt.Errorf("%w: 对端证书公钥类型不支持", ErrPairRemote)
 	}
 
-	req := pairingRequest{Op: "pair", Code: code, ID: ident.ID, Name: name}
+	req := pairingRequest{Op: "pair", Code: code, ID: ident.ID, Name: name, TrustPort: localTrustPort}
 	b, err := json.Marshal(req)
 	if err != nil {
 		return Peer{}, err
@@ -403,11 +429,15 @@ func PairAt(ctx context.Context, addr string, ident *Identity, peers *Peers, cod
 		return Peer{}, fmt.Errorf("%w: 响应缺 id 或 name", ErrPairRemote)
 	}
 
+	trustPort := DefaultPort
+	if resp.TrustPort > 0 {
+		trustPort = resp.TrustPort
+	}
 	peer := Peer{
 		ID:     resp.ID,
 		Name:   resp.Name,
 		PubKey: base64.StdEncoding.EncodeToString(pub),
-		Addr:   net.JoinHostPort(host, strconv.Itoa(DefaultPort)),
+		Addr:   net.JoinHostPort(host, strconv.Itoa(trustPort)),
 	}
 	if err := peers.Add(peer); err != nil {
 		return Peer{}, fmt.Errorf("写入 peers.json 失败：%w", err)
