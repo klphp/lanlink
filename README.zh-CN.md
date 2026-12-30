@@ -57,7 +57,7 @@ wails3 task build          # 或 wails3 task package
   `xattr -dr com.apple.quarantine /Applications/LanLink.app`。
 - Windows：SmartScreen 会提示「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
 
-这是有意为之（项目没有资金支持），不是 bug。环境不允许运行未签名程序的话，请自行编译。
+这是有意为之（自用应用，没做签名），不是 bug。环境不允许运行未签名程序的话，请自行编译。
 
 ## 开源协议
 

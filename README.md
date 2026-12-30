@@ -66,7 +66,7 @@ notarization, and no Windows code-signing certificate.
 - Windows: SmartScreen will show "Windows protected your PC". Click *More info* →
   *Run anyway*.
 
-This is intentional — the project is unfunded — and is not a bug report. If your
+This is intentional — this is a self-use app and has not been code-signed — and is not a bug report. If your
 environment forbids unsigned binaries, build from source.
 
 ## License
