@@ -15,9 +15,9 @@ info:
   copyright: "(c) 2026, klphp"
   comments: "LanLink"
   version: "0.1.0" # 与 config/app.yaml 的 app.version 保持一致
-  # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
-  #                               # Should match the name of your .icon file without the extension
-  #                               # If not set and Assets.car exists, defaults to "appicon"
+  # 图标走 icons.icns（不走 Assets.car）：iconcomposer 在本机不可用、Assets.car 会沿用旧图，
+  # 所以不生成 Assets.car，并把 cfBundleIconName 置空，让 macOS 用 CFBundleIconFile=icons。
+  cfBundleIconName: ""
 
 # iOS build configuration (uncomment to customise iOS project generation)
 # Note: Keys under `ios` OVERRIDE values under `info` when set.
