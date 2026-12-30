@@ -20,6 +20,7 @@ import (
 	"github.com/klphp/lanlink/internal/api"
 	"github.com/klphp/lanlink/internal/config"
 	"github.com/klphp/lanlink/internal/discovery"
+	"github.com/klphp/lanlink/internal/pair"
 	"github.com/klphp/lanlink/internal/platform"
 	"github.com/klphp/lanlink/internal/server"
 	"github.com/klphp/lanlink/internal/services"
@@ -91,11 +92,38 @@ func main() {
 
 		disc := discovery.New(discTransport, discovery.Options{OwnID: deviceID})
 		slog.Info("局域网发现已启动", "deviceId", deviceID, "service", discovery.ServiceName, "name", devName)
-		// 服务端口本轮还没定（真实监听见下一轮）：mDNS 的 SRV 记录不能写 0 端口
-		// （第三方库直接拒绝，别人收到 0 端口也会丢弃），所以本轮只做查询侧，
-		// 不对外广播半个服务。下一轮起了监听端口再调 Advertise 注册自己。
 		discCtx, discCancel := context.WithCancel(context.Background())
 		defer discCancel()
+
+		// ── 配对通道（自签 TLS，只认配对记录里的公钥）──
+		//
+		// 身份与设备 ID 同一套落盘：device-id 复用发现层的那个文件，
+		// identity.json 存 Ed25519 密钥对（目录 0700、文件 0600），
+		// 配对记录在 peers.json。文件损坏时报错并保留原文件，通道不启动。
+		if ident, ierr := pair.LoadOrCreateIdentity(""); ierr != nil {
+			slog.Warn("本机身份不可用，配对通道未启动（发现与其余功能不受影响）", "err", ierr)
+		} else if pstore, perr := pair.OpenPeers(""); perr != nil {
+			// 配对记录损坏时不覆盖原文件；通道不启动，免得带着空表跑
+			// 被当成「谁都没配对」。
+			slog.Warn("配对记录不可用，配对通道未启动（文件保持原样）", "err", perr)
+		} else if pserver, serr := pair.NewServer(ident, pstore, pair.ServerOptions{Name: devName}); serr != nil {
+			slog.Warn("配对通道创建失败", "err", serr)
+		} else if serr := pserver.Start(); serr != nil {
+			slog.Warn("配对通道启动失败（端口可能被占用）", "err", serr)
+		} else {
+			defer pserver.Close()
+			// 发现层广播真实监听端口（TXT 仍带 id/name/ver）。
+			stopAdv, aerr := disc.Advertise(discovery.Advertisement{
+				ID: deviceID, Name: devName, Port: pserver.Port(),
+			})
+			if aerr != nil {
+				slog.Warn("mDNS 广播失败，对方会发现不到这台设备", "err", aerr)
+			} else {
+				defer stopAdv()
+			}
+			slog.Info("配对通道已启动", "port", pserver.Port(), "peers", len(pstore.List()))
+		}
+
 		go disc.Run(discCtx)
 	}
 

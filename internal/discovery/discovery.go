@@ -206,6 +206,12 @@ func (d *Discovery) Sweep() {
 	}
 }
 
+// Advertise 注册本机服务，返回停止函数（可重复调用）：广播自己的
+// id/name/ver 与真实监听端口。端口为 0 时明确报错，不广播假端口。
+func (d *Discovery) Advertise(adv Advertisement) (stop func(), err error) {
+	return d.tr.Advertise(adv)
+}
+
 // QueryOnce 做一轮查询（阻塞到超时或 ctx 结束），然后扫一次离线。
 func (d *Discovery) QueryOnce(ctx context.Context) {
 	qctx, cancel := context.WithTimeout(ctx, d.timeout)
