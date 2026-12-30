@@ -292,7 +292,7 @@ func main() {
 				Log: slog.Default(),
 			}
 			mcpRemote.Register(pserver)
-			slog.Info("MCP 远程操作已就绪", "ops", "mcp.exec,mcp.fsstat,mcp.fsread,mcp.fsgrep,mcp.logread")
+			slog.Info("MCP 远程操作已就绪", "ops", "mcp.exec,mcp.fsstat,mcp.fsread,mcp.fsgrep,mcp.logread,mcp.fstail,mcp.fsget,mcp.fsput,mcp.execbg,mcp.jobstatus,mcp.joblog,mcp.jobkill")
 
 			// 发现层广播真实监听端口（TXT 仍带 id/name/ver）。
 			stopAdv, aerr := disc.Advertise(discovery.Advertisement{

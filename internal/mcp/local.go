@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -42,6 +43,10 @@ type Local struct {
 	LogPath func() string
 	// Now 时钟，测试可注入。
 	Now func() time.Time
+
+	// jobs 后台任务表（exec.bg / job.*），只在第一次用时建；进程重启即丢。
+	jobsOnce sync.Once
+	jobs     *jobTable
 }
 
 func (l *Local) now() time.Time {

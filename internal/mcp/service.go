@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/klphp/lanlink/internal/pair"
 )
@@ -235,6 +237,18 @@ type RemoteServer struct {
 	Name   func() string // 本机显示名（写进拒绝文案）
 	OpPerm func() string // 本机操作权限：allow / deny
 	Log    *slog.Logger
+
+	// puts fs.put 的进行中会话表（第一次用时建；进程重启即丢）。
+	putsOnce sync.Once
+	puts     *putSessions
+}
+
+// putTable 返回 fs.put 会话表（懒建）。
+func (r *RemoteServer) putTable() *putSessions {
+	r.putsOnce.Do(func() {
+		r.puts = newPutSessions(func() time.Time { return time.Now() })
+	})
+	return r.puts
 }
 
 func (r *RemoteServer) log() *slog.Logger {
@@ -260,7 +274,10 @@ func (r *RemoteServer) perm() string {
 	return "allow"
 }
 
-// Register 把 mcp.exec / mcp.fsstat / mcp.fsread / mcp.fsgrep / mcp.logread 挂到通道服务端。
+// Register 把两批共 12 个操作挂到通道服务端：
+//
+//	第一批 mcp.exec / mcp.fsstat / mcp.fsread / mcp.fsgrep / mcp.logread
+//	第二批 mcp.fstail / mcp.fsget / mcp.fsput / mcp.execbg / mcp.jobstatus / mcp.joblog / mcp.jobkill
 func (r *RemoteServer) Register(srv *pair.Server) {
 	if srv == nil {
 		return
@@ -270,6 +287,16 @@ func (r *RemoteServer) Register(srv *pair.Server) {
 	srv.Handle(OpFSRead, r.handle(r.fsread))
 	srv.Handle(OpFSGrep, r.handle(r.fsgrep))
 	srv.Handle(OpLogRead, r.handle(r.logread))
+
+	// 第二批：同一个 handle 包装，先查本机操作权限再执行。
+	r.putTable()
+	srv.Handle(OpFSTail, r.handle(r.fstail))
+	srv.Handle(OpFSGet, r.handle(r.fsget))
+	srv.Handle(OpFSPut, r.handle(r.fsPut))
+	srv.Handle(OpExecBG, r.handle(r.execbg))
+	srv.Handle(OpJobStatus, r.handle(r.jobstatus))
+	srv.Handle(OpJobLog, r.handle(r.joblog))
+	srv.Handle(OpJobKill, r.handle(r.jobkill))
 }
 
 // handle 统一做三件事：解 JSON、查操作权限、调本机实现；任何失败都带明确错误码返回。

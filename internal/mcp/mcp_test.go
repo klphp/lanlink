@@ -417,7 +417,7 @@ func TestNodeListLocalOnly(t *testing.T) {
 	if len(out.Nodes) != 1 || !out.Nodes[0].Local {
 		t.Fatalf("只有本机时应有 1 条本机节点: %+v", out.Nodes)
 	}
-	if len(out.Nodes[0].Tools) != 6 {
-		t.Fatalf("工具清单应有 6 个，实际 %d", len(out.Nodes[0].Tools))
+	if len(out.Nodes[0].Tools) != 13 {
+		t.Fatalf("工具清单应有 13 个，实际 %d", len(out.Nodes[0].Tools))
 	}
 }

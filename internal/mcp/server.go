@@ -22,10 +22,22 @@ const (
 	ToolFSRead   = "fs.read"
 	ToolFSGrep   = "fs.grep"
 	ToolLogRead  = "log.read"
+
+	// 第二批 7 个。
+	ToolFSTail    = "fs.tail"
+	ToolFSPut     = "fs.put"
+	ToolFSGet     = "fs.get"
+	ToolExecBG    = "exec.bg"
+	ToolJobStatus = "job.status"
+	ToolJobLog    = "job.log"
+	ToolJobKill   = "job.kill"
 )
 
 // ToolNames 已注册的工具名（node.list 的能力字段也用它）。
-var ToolNames = []string{ToolNodeList, ToolExec, ToolFSStat, ToolFSRead, ToolFSGrep, ToolLogRead}
+var ToolNames = []string{
+	ToolNodeList, ToolExec, ToolFSStat, ToolFSRead, ToolFSGrep, ToolLogRead,
+	ToolFSTail, ToolFSPut, ToolFSGet, ToolExecBG, ToolJobStatus, ToolJobLog, ToolJobKill,
+}
 
 // ServerVersion 写进 MCP server 实现信息里。
 const ServerVersion = "0.1.0"
@@ -87,6 +99,64 @@ func NewServer(svc *Service) *mcpsdk.Server {
 		Description: "读取目标设备的日志文件（path 留空用该设备的日志路径），按 offset/limit 分页。",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSReadIn) (*mcpsdk.CallToolResult, FSReadOut, error) {
 		out, err := svc.LogRead(ctx, in)
+		return nil, out, err
+	})
+
+	// ── 第二批 7 个 ────────────────────────────────────────────────
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolFSTail,
+		Description: "读目标设备上文件末尾 N 行（默认 200，上限 500），返回 lines、truncated、size；文件不存在/不可读报出路径。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSTailIn) (*mcpsdk.CallToolResult, FSTailOut, error) {
+		out, err := svc.FSTail(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolFSPut,
+		Description: "把内容原子写到目标设备上的指定路径（同目录临时文件 → fsync → rename，权限 0600）；可给 sha256 校验，不符则不覆盖并报错。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSPutIn) (*mcpsdk.CallToolResult, FSPutOut, error) {
+		out, err := svc.FSPut(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolFSGet,
+		Description: "按字节区间读目标设备上的文件（offset/limit，默认 256KB，单次上限 1MB；跨机单次最多 32KB），返回 base64 数据、sha256、剩余字节数与 eof，可按 offset 续读。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSGetIn) (*mcpsdk.CallToolResult, FSGetOut, error) {
+		out, err := svc.FSGet(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolExecBG,
+		Description: "在目标设备上后台启动一条命令（argv 数组，不经 shell），立刻返回 job_id；用 job.status / job.log / job.kill 跟踪。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in ExecBGIn) (*mcpsdk.CallToolResult, ExecBGOut, error) {
+		out, err := svc.ExecBG(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolJobStatus,
+		Description: "查后台任务状态（running / done / failed）、退出码、起止时间、输出总字节数与是否截断。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in JobStatusIn) (*mcpsdk.CallToolResult, JobStatusOut, error) {
+		out, err := svc.JobStatus(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolJobLog,
+		Description: "按 offset/limit 取后台任务的输出中段（stdout+stderr 合并），返回 content、size 与 eof。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in JobLogIn) (*mcpsdk.CallToolResult, JobLogOut, error) {
+		out, err := svc.JobLog(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolJobKill,
+		Description: "终止一个后台任务（job.kill）。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in JobKillIn) (*mcpsdk.CallToolResult, JobKillOut, error) {
+		out, err := svc.JobKill(ctx, in)
 		return nil, out, err
 	})
 
