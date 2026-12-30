@@ -14,6 +14,7 @@ import (
 	"github.com/klphp/lanlink/internal/remote"
 	"github.com/klphp/lanlink/internal/screenshot"
 	"github.com/klphp/lanlink/internal/transfer"
+	"github.com/klphp/lanlink/internal/uiapi"
 )
 
 // 工具实现：node 解析 + 本机/跨机分发。
@@ -46,6 +47,9 @@ type Service struct {
 	ShotRemote *remote.Client
 	// Sender 发送文件（file.send 通道）。
 	Sender *transfer.Sender
+
+	// UI 本机界面树服务（window.list / ui.tree / ui.find，internal/uiapi）。
+	UI *uiapi.Service
 }
 
 func (s *Service) log() *slog.Logger {
@@ -248,6 +252,8 @@ type RemoteServer struct {
 	Name   func() string // 本机显示名（写进拒绝文案）
 	OpPerm func() string // 本机操作权限：allow / deny
 	Log    *slog.Logger
+	// UI 本机界面树服务（window.list / ui.tree / ui.find 的被请求方执行器）。
+	UI *uiapi.Service
 
 	// puts fs.put 的进行中会话表（第一次用时建；进程重启即丢）。
 	putsOnce sync.Once
@@ -308,6 +314,12 @@ func (r *RemoteServer) Register(srv *pair.Server) {
 	srv.Handle(OpJobStatus, r.handle(r.jobstatus))
 	srv.Handle(OpJobLog, r.handle(r.joblog))
 	srv.Handle(OpJobKill, r.handle(r.jobkill))
+
+	// 第四批：界面结构（window.list / ui.tree / ui.find）。
+	// display.list 复用第三批的 screen.displays 通道（remote.Server 已注册），这里不重复。
+	srv.Handle(OpWindows, r.handle(r.windows))
+	srv.Handle(OpUITree, r.handle(r.uitree))
+	srv.Handle(OpUIFind, r.handle(r.uifind))
 }
 
 // handle 统一做三件事：解 JSON、查操作权限、调本机实现；任何失败都带明确错误码返回。

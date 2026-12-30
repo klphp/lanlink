@@ -33,6 +33,7 @@ import (
 	"github.com/klphp/lanlink/internal/settings"
 	"github.com/klphp/lanlink/internal/transfer"
 	"github.com/klphp/lanlink/internal/tray"
+	"github.com/klphp/lanlink/internal/uiapi"
 	"github.com/klphp/lanlink/internal/update"
 	"github.com/klphp/lanlink/internal/window"
 )
@@ -86,6 +87,7 @@ func main() {
 	discTransport := discovery.MDNSTransport(slog.Default())
 	// 下面几层是在嵌套分支里构造的（任何一层失败都不影响其余功能），
 	// 这里先把建好的实例记下来，application.New 时一次性交给前端服务门面。
+	svcUI := uiapi.New(uiapi.Options{Logger: slog.Default()})
 	var (
 		svcDisc   *discovery.Discovery
 		svcClip   *clipboard.Store
@@ -291,8 +293,10 @@ func main() {
 				},
 				Log: slog.Default(),
 			}
+			// 第四批：界面结构（window.list / ui.tree / ui.find）复用 mcp.RemoteServer 的 UI 服务。
+			mcpRemote.UI = svcUI
 			mcpRemote.Register(pserver)
-			slog.Info("MCP 远程操作已就绪", "ops", "mcp.exec,mcp.fsstat,mcp.fsread,mcp.fsgrep,mcp.logread,mcp.fstail,mcp.fsget,mcp.fsput,mcp.execbg,mcp.jobstatus,mcp.joblog,mcp.jobkill")
+			slog.Info("MCP 远程操作已就绪", "ops", "mcp.exec,mcp.fsstat,mcp.fsread,mcp.fsgrep,mcp.logread,mcp.fstail,mcp.fsget,mcp.fsput,mcp.execbg,mcp.jobstatus,mcp.joblog,mcp.jobkill,mcp.windows,mcp.uitree,mcp.uifind")
 
 			// 发现层广播真实监听端口（TXT 仍带 id/name/ver）。
 			stopAdv, aerr := disc.Advertise(discovery.Advertisement{
@@ -322,6 +326,8 @@ func main() {
 		Shot:       svcShot,
 		ShotRemote: svcRemoteCli,
 		Sender:     svcSender,
+		// 第四批工具：界面结构（window.list / ui.tree / ui.find）。
+		UI: svcUI,
 	}
 	if svcDisc != nil {
 		mcpSvc.Lookup = func(id string) (string, bool) {
@@ -852,6 +858,8 @@ func runMCPStdio() int {
 		Shot:       screenshot.New(screenshot.Options{Settings: settingsStore, Logger: slog.Default()}),
 		ShotRemote: remote.NewClient(ident, settingsStore, slog.Default()),
 		Sender:     transfer.NewSender(ident, pstore, transfer.SenderOptions{Logger: slog.Default()}),
+		// 第四批工具：界面结构（window.list / ui.tree / ui.find）。
+		UI: uiapi.New(uiapi.Options{Logger: slog.Default()}),
 	}
 	slog.Info("MCP stdio 启动", "tools", len(mcp.ToolNames), "peers", func() int {
 		if pstore == nil {

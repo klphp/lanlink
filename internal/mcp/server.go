@@ -38,6 +38,7 @@ var ToolNames = []string{
 	ToolNodeList, ToolExec, ToolFSStat, ToolFSRead, ToolFSGrep, ToolLogRead,
 	ToolFSTail, ToolFSPut, ToolFSGet, ToolExecBG, ToolJobStatus, ToolJobLog, ToolJobKill,
 	ToolScreenshotList, ToolScreenshotCapture, ToolFileSend, ToolPermissionStatus,
+	ToolDisplayList, ToolWindowList, ToolUITree, ToolUIFind,
 }
 
 // ServerVersion 写进 MCP server 实现信息里。
@@ -192,6 +193,40 @@ func NewServer(svc *Service) *mcpsdk.Server {
 		Description: "查本机（只查本机，node 必须留空）的屏幕录制 / 辅助功能授权状态；没有现成接口的项返回 unknown 并写明原因。",
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in PermissionStatusIn) (*mcpsdk.CallToolResult, PermissionStatusOut, error) {
 		out, err := svc.PermissionStatus(ctx, in)
+		return nil, out, err
+	})
+
+	// ── 第四批 4 个：界面结构（display.list / window.list / ui.tree / ui.find）──
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolDisplayList,
+		Description: "列出某台设备的显示器（id、像素宽高、是否主屏、缩放）；与 screenshot.list 同一份数据，node 留空表示本机。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in DisplayListIn) (*mcpsdk.CallToolResult, ScreenshotListOut, error) {
+		out, err := svc.DisplayList(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolWindowList,
+		Description: "列出某台设备的顶层窗口（title、app、pid、x/y/宽高、front、windowId），按前后台顺序；缺辅助功能授权回 err.uiapi.permissionDenied。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in WindowListIn) (*mcpsdk.CallToolResult, WindowListOut, error) {
+		out, err := svc.WindowList(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolUITree,
+		Description: "读某台设备上某个应用的辅助功能树，返回缩进文本与 nodes/total/truncated；app 留空表示前台应用，maxDepth 默认 6（上限 12），maxNodes 默认 300（上限 1000）。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in UITreeIn) (*mcpsdk.CallToolResult, UITreeOut, error) {
+		out, err := svc.UITree(ctx, in)
+		return nil, out, err
+	})
+
+	mcpsdk.AddTool(srv, &mcpsdk.Tool{
+		Name:        ToolUIFind,
+		Description: "在辅助功能树里找节点：role / title / titleContains 至少给一个，返回 path、role、title、value 与位置；多于 50 条截断并置 truncated。",
+	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in UIFindIn) (*mcpsdk.CallToolResult, UIFindOut, error) {
+		out, err := svc.UIFind(ctx, in)
 		return nil, out, err
 	})
 

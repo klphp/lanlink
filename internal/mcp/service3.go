@@ -19,6 +19,7 @@ import (
 	"github.com/klphp/lanlink/internal/pair"
 	"github.com/klphp/lanlink/internal/remote"
 	"github.com/klphp/lanlink/internal/screenshot"
+	"github.com/klphp/lanlink/internal/uiapi"
 )
 
 // transferPermDenied 发送文件被对方拒绝时的错误码（来自 internal/transfer）。
@@ -227,8 +228,9 @@ func (s *Service) FileSend(ctx context.Context, in FileSendIn) (FileSendOut, err
 
 // PermissionStatus 只查本机的授权状态（node 非空即报错）。
 //
-// 屏幕录制复用 screenshot.Service.PermissionStatus()；辅助功能没有现成
-// 接口，返回 unknown 并写明原因，不编造 true。
+// 屏幕录制复用 screenshot.Service.PermissionStatus()，辅助功能复用
+// uiapi.Service.Permission()（macOS AXIsProcessTrusted / Windows 恒为 true）；
+// 服务缺失或查询报错时返回 unknown 并写明原因，不编造 true。
 func (s *Service) PermissionStatus(_ context.Context, in PermissionStatusIn) (PermissionStatusOut, error) {
 	out := PermissionStatusOut{
 		Host:            s.hostName(),
@@ -249,7 +251,16 @@ func (s *Service) PermissionStatus(_ context.Context, in PermissionStatusIn) (Pe
 		out.ScreenRecording = PermDenied
 		out.ScreenRecordingReason = screenshot.PermissionHint
 	}
-	out.AccessibilityReason = "没有现成的辅助功能授权查询接口（本轮未接），状态未知"
+	if s.UI == nil {
+		out.AccessibilityReason = "本机界面树服务不可用"
+	} else if ok, aerr := s.UI.Permission(); aerr != nil {
+		out.AccessibilityReason = aerr.Error()
+	} else if ok {
+		out.Accessibility = PermGranted
+	} else {
+		out.Accessibility = PermDenied
+		out.AccessibilityReason = uiapi.PermissionHint
+	}
 	return out, nil
 }
 
