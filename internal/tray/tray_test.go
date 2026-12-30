@@ -116,8 +116,8 @@ func TestBuildMenuNoDevicesDisablesDeviceItems(t *testing.T) {
 func TestBuildMenuWithDeviceEnablesAndListsName(t *testing.T) {
 	m := BuildMenu(Model{
 		OnlineCount:     1,
-		Devices:         []Device{{Name: "MacBook-Pro"}},
-		OnControlDevice: func(string) {},
+		Devices:         []Device{{Name: "MacBook-Pro", Online: true}},
+		OnControlDevice: func(string, string) {},
 		OnCaptureScreen: func(string) {},
 		OnSendFiles:     func(string) {},
 	})
@@ -250,5 +250,68 @@ func TestBuildMenuCaptureDisplaysEmptyDisabled(t *testing.T) {
 	}
 	if it.Enabled {
 		t.Error("0 台设备时截取对方屏幕应置灰")
+	}
+}
+
+// 「键盘鼠标控制」是两级：设备 → 四种模式（键盘控制/鼠标控制/键鼠控制/关闭），
+// 当前模式打勾；点模式回传设备名与模式名。离线设备在标签里括注（离线）。
+func TestBuildMenuControlTwoLevel(t *testing.T) {
+	var gotDevice, gotMode string
+	m := BuildMenu(Model{
+		Devices: []Device{
+			{Name: "Mac-B", Online: true},
+			{Name: "iMac", Online: false},
+		},
+		ControlModes:    map[string]string{"Mac-B": ControlModeBoth},
+		OnControlDevice: func(d, mode string) { gotDevice, gotMode = d, mode },
+	})
+	it, ok := findItem(m, LabelControl)
+	if !ok || !it.Enabled {
+		t.Fatal("键盘鼠标控制应可点")
+	}
+	if len(it.Children) != 2 {
+		t.Fatalf("应有 2 台设备，得到 %d", len(it.Children))
+	}
+	if it.Children[0].Label != "Mac-B" {
+		t.Errorf("在线设备标签 = %q，不应带括注", it.Children[0].Label)
+	}
+	if it.Children[1].Label != "iMac（离线）" {
+		t.Errorf("离线设备标签 = %q，应括注（离线）", it.Children[1].Label)
+	}
+	modes := it.Children[0].Children
+	if len(modes) != 4 {
+		t.Fatalf("模式应有 4 项，得到 %d", len(modes))
+	}
+	wantLabels := []string{ControlModeKeyboard, ControlModeMouse, ControlModeBoth, ControlModeOff}
+	for i, w := range wantLabels {
+		if modes[i].Label != w {
+			t.Errorf("第 %d 个模式 = %q，期望 %q", i, modes[i].Label, w)
+		}
+		if !modes[i].Radio {
+			t.Errorf("模式 %q 应是单选项", w)
+		}
+	}
+	if !modes[2].Checked || modes[0].Checked {
+		t.Errorf("当前模式应只有 %q 打勾", ControlModeBoth)
+	}
+	modes[0].Action()
+	if gotDevice != "Mac-B" || gotMode != ControlModeKeyboard {
+		t.Errorf("点模式应回传设备与模式，得到 %q %q", gotDevice, gotMode)
+	}
+	// 离线设备点模式也要传纯名字（不带（离线））。
+	it.Children[1].Children[3].Action()
+	if gotDevice != "iMac" || gotMode != ControlModeOff {
+		t.Errorf("离线设备回传 = %q %q，期望 iMac / 关闭", gotDevice, gotMode)
+	}
+}
+
+// 没在跑控制时没有任何模式打勾。
+func TestBuildMenuControlNoActiveMode(t *testing.T) {
+	m := BuildMenu(Model{Devices: []Device{{Name: "Mac-B", Online: true}}})
+	it, _ := findItem(m, LabelControl)
+	for _, md := range it.Children[0].Children {
+		if md.Checked {
+			t.Errorf("没有在跑控制时 %q 不应打勾", md.Label)
+		}
 	}
 }

@@ -159,7 +159,12 @@ func fillWailsMenu(menu *application.Menu, items []Item) {
 				mi.OnClick(func(*application.Context) { act() })
 			}
 		default:
-			mi := menu.Add(it.Label)
+			var mi *application.MenuItem
+			if it.Radio {
+				mi = menu.AddRadio(it.Label, it.Checked)
+			} else {
+				mi = menu.Add(it.Label)
+			}
 			mi.SetEnabled(it.Enabled)
 			if it.Action != nil {
 				act := it.Action

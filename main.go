@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -558,6 +559,9 @@ func main() {
 	var (
 		trayApp      *tray.Tray
 		trayDisplays = map[string][]tray.Display{} // 设备名 → 已取到的显示器列表
+		// controlModes 设备名 → 当前选中的键鼠控制模式（tray.ControlMode* 之一）。
+		// 只用于托盘菜单打勾，本卡不做真正的捕获/转发链路。
+		controlModes = map[string]string{}
 		trayMu       sync.Mutex
 	)
 
@@ -588,18 +592,98 @@ func main() {
 				}
 			}
 		}
+		onlineByID := map[string]bool{}
+		if svcDisc != nil {
+			for _, p := range svcDisc.List() {
+				if p.Online {
+					onlineByID[p.ID] = true
+				}
+			}
+		}
 		var devs []tray.Device
 		if svcPeers != nil {
 			trayMu.Lock()
 			for _, p := range svcPeers.List() {
-				devs = append(devs, tray.Device{Name: p.Name, Displays: trayDisplays[p.Name]})
+				devs = append(devs, tray.Device{
+					Name:     p.Name,
+					Online:   onlineByID[p.ID],
+					Displays: trayDisplays[p.Name],
+				})
 			}
 			trayMu.Unlock()
 		}
+		// 共享目录：settings 里存的是 ~/ 相对写法，托盘菜单显示并打开时展开成绝对路径。
+		var sharedDirs []string
+		if sds, serr := lanlinkSvc.ListSharedDirs(); serr != nil {
+			slog.Warn("读取共享目录列表失败", "err", serr)
+		} else {
+			for _, sd := range sds {
+				abs, aerr := transfer.ExpandHome(sd.Path)
+				if aerr != nil {
+					slog.Warn("共享目录路径展开失败", "path", sd.Path, "err", aerr)
+					continue
+				}
+				sharedDirs = append(sharedDirs, abs)
+			}
+		}
+		trayMu.Lock()
+		controlCopy := make(map[string]string, len(controlModes))
+		for k, v := range controlModes {
+			controlCopy[k] = v
+		}
+		trayMu.Unlock()
 		return tray.Model{
 			OnlineCount:      online,
 			Devices:          devs,
+			SharedDirs:       sharedDirs,
+			ControlModes:     controlCopy,
 			ClipboardEnabled: true,
+			OnSendFiles: func(device string) {
+				dev, ok := deviceByName(device)
+				if !ok {
+					slog.Warn("发送文件：设备不在列表里", "device", device)
+					return
+				}
+				paths, derr := app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+					CanChooseFiles:          true,
+					AllowsMultipleSelection: true,
+					Title:                   "选择要发送的文件",
+				}).PromptForMultipleSelection()
+				if derr != nil {
+					// 用户取消选择：静默返回（Wails 在 macOS/Windows 取消时给的是带 cancel 的错误）
+					if len(paths) == 0 && strings.Contains(strings.ToLower(derr.Error()), "cancel") {
+						return
+					}
+					slog.Warn("发送文件：打开文件选择器失败", "device", device, "err", derr)
+					return
+				}
+				if len(paths) == 0 {
+					return
+				}
+				for _, p := range paths {
+					if _, serr := lanlinkSvc.SendFile(dev.ID, []string{p}); serr != nil {
+						slog.Warn("发送文件失败", "device", dev.Name, "path", p, "err", serr)
+					}
+				}
+			},
+			OnOpenSharedDir: func(dir string) {
+				if err := openInFileManager(dir); err != nil {
+					slog.Warn("在文件管理器中打开共享目录失败", "dir", dir, "err", err)
+				}
+			},
+			OnControlDevice: func(device string, mode string) {
+				trayMu.Lock()
+				if mode == tray.ControlModeOff {
+					delete(controlModes, device)
+				} else {
+					controlModes[device] = mode
+				}
+				trayMu.Unlock()
+				slog.Info("键盘鼠标控制模式已记录（本轮只记录，不做捕获与转发）", "device", device, "mode", mode)
+				if trayRefreshFn != nil {
+					trayRefreshFn()
+				}
+			},
 			OnOpenSettings: func() {
 				if err := windowManager.Open("settings"); err != nil {
 					slog.Error("托盘打开设置窗口失败", "err", err)
@@ -1028,4 +1112,22 @@ func runUpdateInstall() int {
 		return 1
 	}
 	return 0
+}
+
+// openInFileManager 用系统文件管理器打开一个目录（macOS open / Windows explorer）。
+func openInFileManager(dir string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", dir)
+	case "windows":
+		cmd = exec.Command("explorer", dir)
+	default:
+		cmd = exec.Command("xdg-open", dir)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("调 %s 打开 %s 失败：%w", cmd.Path, dir, err)
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
 }
