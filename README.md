@@ -45,7 +45,6 @@ the clickable HTML prototype live in [`design/`](design/):
 
 - [`design/prototype/DESIGN-BRIEF.md`](design/prototype/DESIGN-BRIEF.md) — behaviour rules (single source of truth)
 - [`design/prototype/lanlink-prototype-v4.html`](design/prototype/lanlink-prototype-v4.html) — latest UI prototype
-- [`design/TECH-SELECTION.md`](design/TECH-SELECTION.md) — library choices per feature
 
 Business code has not landed yet.
 
