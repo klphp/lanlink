@@ -21,13 +21,19 @@ type Item struct {
 	HasSubmenu  bool
 	IsSeparator bool
 	IsStatus    bool
-	Action      func()
+	// Radio 表示这一项是单选组里的一员（「键盘鼠标控制」的四种模式），
+	// Checked 标出当前生效的那个 —— 交给 Wails 的 AddRadio 渲染。
+	Radio   bool
+	Checked bool
+	Action  func()
 }
 
-// Device 是设备列表里的一台设备。Displays 非空时「截取对方屏幕」里该设备
-// 展开成二级子菜单（每台显示器一项，ID 用于发起截屏，Label 显示名字+分辨率）。
+// Device 是设备列表里的一台设备。Online 为 false 时菜单里标注「（离线）」；
+// Displays 非空时「截取对方屏幕」里该设备展开成二级子菜单（每台显示器一项，
+// ID 用于发起截屏，Label 显示名字+分辨率）。
 type Device struct {
 	Name     string
+	Online   bool
 	Displays []Display
 }
 
@@ -37,9 +43,28 @@ type Display struct {
 	Label string
 }
 
+// 键鼠控制的四种模式（菜单文案，单选一组：键盘控制 / 鼠标控制 / 键鼠控制 / 关闭）。
+const (
+	ControlModeKeyboard = "键盘控制"
+	ControlModeMouse    = "鼠标控制"
+	ControlModeBoth     = "键鼠控制"
+	ControlModeOff      = "关闭"
+)
+
+// ControlModes 是「键盘鼠标控制」子菜单里的四模式，顺序固定（连续、不带分隔线）。
+var ControlModes = []string{ControlModeKeyboard, ControlModeMouse, ControlModeBoth, ControlModeOff}
+
+// deviceLabel 设备在菜单里的显示名；离线时括注（离线），回调仍传纯名字。
+func deviceLabel(d Device) string {
+	if d.Online {
+		return d.Name
+	}
+	return d.Name + "（离线）"
+}
+
 // Model 是构建菜单所需的全部输入。
 type Model struct {
-	// OnlineCount 在线设备数（本轮恒为 0）。
+	// OnlineCount 在线设备数。
 	OnlineCount int
 	// Devices 已配对设备；为空时三个设备子菜单置灰。
 	Devices []Device
@@ -47,10 +72,13 @@ type Model struct {
 	SharedDirs []string
 	// ClipboardEnabled 剪贴板窗口是否可用；未配置时「查看共享剪贴板内容」置灰。
 	ClipboardEnabled bool
+	// ControlModes 设备名 → 当前键鼠控制模式（只用于菜单打勾，其它包不解释它）。
+	ControlModes map[string]string
 
 	OnOpenSettings  func()
 	OnOpenSharedDir func(dir string)
-	OnControlDevice func(device string)
+	// OnControlDevice 选中某台设备 + 某种模式时触发（模式取 ControlMode* 之一）。
+	OnControlDevice func(device string, mode string)
 	OnCaptureScreen func(device string)
 	// OnCaptureDisplay 选中某台设备的某块显示器时触发（二级菜单）。
 	OnCaptureDisplay func(device string, displayID string)
@@ -94,7 +122,7 @@ func BuildMenu(m Model) []Item {
 			Label:      LabelControl,
 			Enabled:    hasDevices,
 			HasSubmenu: true,
-			Children:   deviceItems(m.Devices, m.OnControlDevice),
+			Children:   controlItems(m.Devices, m.OnControlDevice, m.ControlModes),
 		},
 		{
 			Label:      LabelCapture,
@@ -143,7 +171,7 @@ func BuildMenu(m Model) []Item {
 	}
 }
 
-// deviceItems 生成设备子菜单：每台设备一项，点它触发 cb(name)。
+// deviceItems 生成设备子菜单：每台设备一项（离线时标注），点它触发 cb(name)。
 func deviceItems(devices []Device, cb func(string)) []Item {
 	if len(devices) == 0 {
 		return nil
@@ -151,11 +179,36 @@ func deviceItems(devices []Device, cb func(string)) []Item {
 	out := make([]Item, 0, len(devices))
 	for _, d := range devices {
 		name := d.Name
-		item := Item{Label: name, Enabled: true}
+		label := deviceLabel(d)
+		item := Item{Label: label, Enabled: true}
 		if cb != nil {
 			item.Action = func() { cb(name) }
 		}
 		out = append(out, item)
+	}
+	return out
+}
+
+// controlItems 生成「键盘鼠标控制」子菜单：每台设备一项，设备项自身带二级子菜单
+// （四种模式一组，当前模式打勾）。点模式触发 cb(device, mode)。
+func controlItems(devices []Device, cb func(device, mode string), active map[string]string) []Item {
+	if len(devices) == 0 {
+		return nil
+	}
+	out := make([]Item, 0, len(devices))
+	for _, d := range devices {
+		name := d.Name
+		cur := active[name]
+		sub := make([]Item, 0, len(ControlModes))
+		for _, mode := range ControlModes {
+			md := mode
+			it := Item{Label: md, Enabled: true, Radio: true, Checked: cur == md}
+			if cb != nil {
+				it.Action = func() { cb(name, md) }
+			}
+			sub = append(sub, it)
+		}
+		out = append(out, Item{Label: deviceLabel(d), Enabled: true, HasSubmenu: true, Children: sub})
 	}
 	return out
 }
@@ -171,7 +224,7 @@ func captureItems(devices []Device, cbDevice func(string), cbDisplay func(string
 	for _, d := range devices {
 		name := d.Name
 		if len(d.Displays) == 0 {
-			item := Item{Label: name, Enabled: true}
+			item := Item{Label: deviceLabel(d), Enabled: true}
 			if cbDevice != nil {
 				item.Action = func() { cbDevice(name) }
 			}
@@ -191,7 +244,7 @@ func captureItems(devices []Device, cbDevice func(string), cbDisplay func(string
 			}
 			sub = append(sub, it)
 		}
-		out = append(out, Item{Label: name, Enabled: true, HasSubmenu: true, Children: sub})
+		out = append(out, Item{Label: deviceLabel(d), Enabled: true, HasSubmenu: true, Children: sub})
 	}
 	return out
 }
