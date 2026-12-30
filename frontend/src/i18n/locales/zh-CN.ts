@@ -185,6 +185,10 @@ export const zhCN: Record<string, string> = {
   "err.settings.unavailable": "本机设置暂时读不到，稍后再试。",
   "err.settings.readFailed": "读本机设置失败，设置文件可能损坏了。",
   "err.settings.updateFailed": "保存本机设置失败。",
+  "err.autostart.unsupported": "当前平台不支持开机自启动。",
+  "err.autostart.enableFailed": "开机自启动没能打开，系统那边拒绝了。",
+  "err.autostart.disableFailed": "开机自启动没能关掉，系统那边拒绝了。",
+  "err.autostart.statusFailed": "读不到开机自启动的状态。",
 
   "err.shared.unavailable": "共享目录服务还没准备好，稍后再试。",
   "err.shared.listFailed": "读共享目录列表失败，共享配置可能损坏了。",

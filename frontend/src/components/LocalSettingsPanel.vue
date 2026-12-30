@@ -10,8 +10,9 @@ import { computed, onMounted, ref } from "vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { Settings } from "../../bindings/github.com/klphp/lanlink/internal/settings/models.js";
 import { useI18n } from "../i18n";
+import { formatError } from "../utils/formatError";
 
-const { t, tErr } = useI18n();
+const { t } = useI18n();
 
 const settings = ref<Settings | null>(null);
 const loading = ref(true);
@@ -25,7 +26,7 @@ const configMode = computed(() => settings.value?.configMode ?? "local");
 const opPermission = computed(() => settings.value?.opPermission ?? "allow");
 
 function showError(e: unknown) {
-  errorMsg.value = tErr(e);
+  errorMsg.value = formatError(e);
 }
 
 async function load() {

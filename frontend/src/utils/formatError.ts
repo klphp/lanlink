@@ -29,21 +29,25 @@ export function formatError(e: unknown): string {
     .slice(raw.indexOf(key) + key.length)
     .replace(/^[\s:：]+/, "");
   if (!rest) return translated;
-  // 嵌套的第二个键直接翻成句子，别把键名丢给用户看
-  // （走 tErr 而不是 t：带 {detail} 的词条只有 tErr 会填占位符）
+  // 嵌套的第二个键直接翻成句子，别把键名丢给用户看（走 tErr 才会填 {detail}）。
+  // 第二键带 `|detail` 时把竖线连同 detail 一起交给 tErr（detail 里可以有空格），
+  // 这样尾巴上不会露出「|」这种原文。
   const nested = rest.match(/^(err\.[A-Za-z0-9_.]+)/);
   if (nested) {
     const nestedKey = nested[1];
-    const nestedText = tErr(nestedKey);
-    if (nestedText !== nestedKey) {
-      const tail = rest
-        .slice(nestedKey.length)
-        .replace(/^[\s:：]+/, "");
+    const after = rest.slice(nestedKey.length);
+    const hasDetail = after.startsWith("|");
+    const nestedArg = hasDetail ? `${nestedKey}${after}` : nestedKey;
+    const nestedText = tErr(nestedArg);
+    if (nestedText !== nestedArg && nestedText !== nestedKey) {
+      const tail = hasDetail ? "" : after.replace(/^[\s:：]+/, "");
       const sep = joiner();
       return tail
         ? `${translated}${sep}${nestedText}${tail}`
         : `${translated}${sep}${nestedText}`;
     }
   }
-  return `${translated}（${rest}）`;
+  return locale.value.startsWith("zh")
+    ? `${translated}（${rest}）`
+    : `${translated} (${rest})`;
 }

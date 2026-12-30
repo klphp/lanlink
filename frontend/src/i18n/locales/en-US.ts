@@ -178,6 +178,10 @@ export const enUS: Record<string, string> = {
   "err.settings.unavailable": "Local settings aren't available right now. Try again shortly.",
   "err.settings.readFailed": "Couldn't read local settings; the settings file may be damaged.",
   "err.settings.updateFailed": "Couldn't save the local settings.",
+  "err.autostart.unsupported": "This platform doesn't support launching at login.",
+  "err.autostart.enableFailed": "Couldn't turn on launch at login — the system refused it.",
+  "err.autostart.disableFailed": "Couldn't turn off launch at login — the system refused it.",
+  "err.autostart.statusFailed": "Couldn't read the launch-at-login state.",
 
   "err.shared.unavailable": "The shared-folder service isn't ready yet. Try again shortly.",
   "err.shared.listFailed": "Couldn't read the shared folder list; the shared config may be damaged.",

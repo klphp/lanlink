@@ -27,8 +27,10 @@ const toolsError = ref("");
 const enabled = computed(() => status.value?.enabled ?? false);
 
 const statusText = computed(() => {
+  // 还没读到状态时给空串，别先闪一帧「未启用」的假状态
   const s = status.value;
-  if (!s || !s.enabled) return t("settings.mcp.disabled");
+  if (!s) return "";
+  if (!s.enabled) return t("settings.mcp.disabled");
   return t("settings.mcp.status")
     .replace("{addr}", s.addr || "—")
     .replace("{clients}", String(s.clients ?? 0))
@@ -38,7 +40,6 @@ const statusText = computed(() => {
 async function loadStatus() {
   try {
     status.value = await LanlinkService.McpStatus();
-    errorMsg.value = "";
   } catch (e) {
     errorMsg.value = formatError(e);
   }
@@ -56,6 +57,7 @@ async function loadTools() {
 
 async function load() {
   loading.value = true;
+  errorMsg.value = "";
   await Promise.all([loadStatus(), loadTools()]);
   loading.value = false;
 }
@@ -69,8 +71,9 @@ async function toggle() {
   } catch (e) {
     errorMsg.value = formatError(e);
   } finally {
-    // 成功与否都以真实状态为准：重读一次状态行
-    await loadStatus();
+    // 成功与否都以真实状态为准：重读一次状态行。
+    // 开关失败时别让状态行的错误把刚才那条覆盖掉。
+    if (!errorMsg.value) await loadStatus();
     toggling.value = false;
   }
 }
