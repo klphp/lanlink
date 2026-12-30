@@ -20,9 +20,9 @@ contents:
   - src: "./bin/LanLink"
     dst: "/usr/local/bin/LanLink"
   - src: "./build/appicon.png"
-    dst: "/usr/share/icons/hicolor/128x128/apps/lanlink.png"
+    dst: "/usr/share/icons/hicolor/128x128/apps/LanLink.png"
   - src: "./build/linux/LanLink.desktop"
-    dst: "/usr/share/applications/lanlink.desktop"
+    dst: "/usr/share/applications/LanLink.desktop"
 
 # Default dependencies for the GTK4 + WebKitGTK 6.0 stack (Ubuntu 24.04+ / Debian 13+)
 depends:

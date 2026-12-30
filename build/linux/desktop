@@ -3,11 +3,11 @@ Version=1.0
 Name=LanLink
 Comment=LanLink — LAN file sharing, clipboard sync, screen capture and remote control for PC
 # The Exec line includes %u to pass the URL to the application
-Exec=/usr/local/bin/lanlink %u
+Exec=/usr/local/bin/LanLink %u
 Terminal=false
 Type=Application
-Icon=lanlink
+Icon=LanLink
 Categories=Utility;
-StartupWMClass=lanlink
+StartupWMClass=LanLink
 
  

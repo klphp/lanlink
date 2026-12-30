@@ -3,7 +3,7 @@
 <plist version="1.0">
 	<dict>
 		<key>CFBundleExecutable</key>
-		<string>lanlink</string>
+		<string>LanLink</string>
 		<key>CFBundleGetInfoString</key>
 		<string>LanLink</string>
 		<key>CFBundleIconFile</key>

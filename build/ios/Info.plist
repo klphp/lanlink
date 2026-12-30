@@ -5,7 +5,7 @@
 		<key>CFBundleDisplayName</key>
 		<string>LanLink</string>
 		<key>CFBundleExecutable</key>
-		<string>lanlink</string>
+		<string>LanLink</string>
 		<key>CFBundleGetInfoString</key>
 		<string>LanLink</string>
 		<key>CFBundleIdentifier</key>
