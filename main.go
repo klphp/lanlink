@@ -1,0 +1,483 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"log"
+	"log/slog"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+
+	"github.com/klphp/lanlink/internal/ai"
+	"github.com/klphp/lanlink/internal/api"
+	"github.com/klphp/lanlink/internal/config"
+	"github.com/klphp/lanlink/internal/platform"
+	"github.com/klphp/lanlink/internal/server"
+	"github.com/klphp/lanlink/internal/services"
+	"github.com/klphp/lanlink/internal/update"
+	"github.com/klphp/lanlink/internal/window"
+)
+
+func main() {
+	// 升级功能的自检与演练开关。升级必须能"不开窗口、不点界面"验证，
+	// 否则每轮验证都要人守着点，永远做不到流程化。
+	//   --check-update    查到什么版本、会挑哪个包、校验和对不对
+	//   --install-update  真的走一遍下载→校验→替换/打开→重启
+	if hasArg(os.Args[1:], "--check-update") {
+		os.Exit(runUpdateProbe())
+	}
+	if hasArg(os.Args[1:], "--install-update") {
+		os.Exit(runUpdateInstall())
+	}
+
+	if err := bootOSGuard(); err != nil {
+		return
+	}
+
+	cfg, err := loadConfig()
+	if err != nil {
+		log.Fatalf("failed to load config: %v", err)
+	}
+
+	// ── 内嵌本地 HTTP 服务 ──
+	// 先启动再开窗口：窗口里的前端可能需要立刻访问本地接口，
+	// 顺序反了会有一段时间接口还没起来。
+	srv := server.New(cfg.Server)
+	if err := srv.Start(); err != nil {
+		// 本地服务起不来不该让整个应用挂掉 —— bindings 仍然可用，
+		// 只是外部调用和 HTTP 接口没了。降级并明确告警。
+		slog.Error("本地服务启动失败，HTTP 接口不可用（bindings 不受影响）", "err", err)
+	} else if srv.Addr() != "" {
+		slog.Info("本地接口就绪", "url", srv.URL())
+	}
+
+	// 关掉禁止多开、又给内嵌服务写死了端口：多开时第二个实例会监听失败。
+	// 只在真的启用了内嵌服务时才需要关心，没用 server 的应用可以无视。
+	warnFixedPort(cfg)
+
+	// ── 外部 API 客户端 ──
+	apiMgr := api.NewManager(cfg, cfg.APIs)
+
+	// 自更新服务的壳。它需要在 Services 列表里，但真正的 Manager 依赖
+	// app 实例（application.New 之后才有），所以这里先建壳、后绑定 ——
+	// 和窗口管理器同一套做法。
+	updateSvc := &services.UpdateService{}
+
+	// ── AI ──
+	//
+	// 用户设置（密钥、选中的服务商）落在用户配置目录，不进 config/app.yaml：
+	// 那份配置会被打包进二进制、也会进 git。
+	aiMgr := ai.NewManager(cfg.AI, cfg.AIKey, userDataDir())
+	aiSvc := &services.AIService{}
+	if cfg.AI.IsEnabled() {
+		if err := cfg.AI.Validate(); err != nil {
+			// 配错了只告警：AI 坏掉不该让整个应用起不来
+			slog.Warn("AI 配置有问题，AI 功能可能不可用", "err", err)
+		}
+		slog.Info("AI 已启用",
+			"default", aiMgr.Default(),
+			"providers", len(cfg.AI.Providers),
+			"localProbe", cfg.AI.Local.Enabled)
+	} else {
+		slog.Info("AI 未启用（config/app.yaml 的 ai.enabled）")
+	}
+
+	// ── Wails 应用 ──
+	//
+	// wmRef 用来在「第二个实例被启动」的回调里激活主窗口。
+	// 回调可能早于窗口管理器创建就触发（第二个实例启动得很快），
+	// 所以用原子指针 + 轮询兜底，而不是直接闭包捕获 —— 捕获到 nil 就永久失效。
+	var wmRef atomic.Pointer[window.Manager]
+
+	opts := application.Options{
+		Name:        cfg.App.Name,
+		Description: cfg.App.Identifier,
+		Services: []application.Service{
+			// 依赖通过构造注入，而不是让服务内部去 Get() 全局单例 ——
+			// 全局单例看着省事，但单测没法替换，多实例也没法隔离
+			application.NewService(&services.WindowService{}), // 当前窗口控制
+			application.NewService(&window.ServiceProvider{}), // 多窗口管理
+			application.NewService(&services.AppService{Config: cfg, Server: srv}),
+			application.NewService(updateSvc), // 自更新（下面后置绑定 Manager）
+			application.NewService(aiSvc),     // AI（下面后置绑定 Manager 与 app）
+		},
+		Assets: application.AssetOptions{
+			Handler: application.AssetFileServerFS(assets),
+		},
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: true,
+		},
+	}
+
+	// ── 禁止多开（单实例）──
+	//
+	// 由 config/app.yaml 的 app.singleInstance 控制，默认 true。
+	// 关掉之后第二个实例会真的起来，这时内嵌服务就必须用「系统分配端口」
+	// 否则监听失败 —— 见下面的 warnFixedPort。
+	if cfg.App.SingleInstanceOrDefault() {
+		opts.SingleInstance = &application.SingleInstanceOptions{
+			UniqueID: instanceID(cfg),
+			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+				// 第二个实例已经把参数递过来并自行退出了，这里只负责把第一实例
+				// 的窗口拉到前面。不写这段的话，用户双击图标毫无反应，会以为程序坏了。
+				slog.Info("检测到第二个实例，激活主窗口", "args", data.Args, "workdir", data.WorkingDir)
+				activate := func() bool {
+					m := wmRef.Load()
+					if m == nil {
+						return false // 还在启动中，交给轮询
+					}
+					if name, ok := cfg.MainWindowName(); ok {
+						// Open 对已存在的窗口是 Focus + Restore，不会重复创建
+						if err := m.Open(name); err != nil {
+							slog.Warn("激活主窗口失败", "name", name, "err", err)
+						}
+					}
+					return true
+				}
+				if !activate() {
+					go func() {
+						for i := 0; i < 30; i++ { // 最多等 3 秒
+							time.Sleep(100 * time.Millisecond)
+							if activate() {
+								return
+							}
+						}
+						slog.Warn("主窗口迟迟未就绪，放弃激活")
+					}()
+				}
+			},
+		}
+	} else {
+		slog.Info("已关闭禁止多开（app.singleInstance=false）")
+	}
+
+	app := application.New(opts)
+
+	// ── 自更新 ──
+	// 未启用时 Setup 直接返回，不留 side effect；启用但配置不全时只告警，
+	// 不让应用起不来 —— 更新坏了不该影响主功能。
+	updMgr := update.New(app, cfg.Update, cfg.App.Version, releasePageURL(cfg.Update))
+	if err := updMgr.Setup(); err != nil {
+		slog.Error("自更新不可用（主功能不受影响）", "err", err)
+	}
+	updateSvc.BindManager(updMgr)
+
+	// AI：Manager 不依赖 app，但发事件（流式增量）需要 app 实例
+	aiSvc.BindApp(app)
+	aiSvc.BindManager(aiMgr)
+
+	// 窗口管理器需要 app 实例，所以放在 New 之后
+	windowManager := window.NewManager(app, cfg.Windows)
+	wmRef.Store(windowManager) // 供单实例回调激活主窗口
+
+	// Wails 的 Service 在 New 时就注册了，但此时 app 还没建好。
+	// 用一个全局 holder 把 manager 挂上去，第一次调用时绑定。
+	window.Bind(windowManager)
+
+	if err := windowManager.Main(); err != nil {
+		log.Fatalf("failed to open the main window: %v", err)
+	}
+
+	// 调试开关：AUTO_OPEN=settings 启动后自动打开指定窗口。
+	//
+	// 必须在 app.Run() 已经跑起来之后再开。在 Run() 之前调 NewWithOptions
+	// 时，窗口对象建出来了但原生窗口还没准备好 —— 结果是「创建成功但看不见」，
+	// 日志里连报错都没有，很难查。
+	//
+	// 试过 OnApplicationEvent(ApplicationStarted) 等事件，实测不触发；
+	// 简单等一小会儿反而可靠。这只是调试开关，不值得为它引入调度机制。
+	if autoOpen := os.Getenv("AUTO_OPEN"); autoOpen != "" {
+		go func() {
+			time.Sleep(800 * time.Millisecond)
+			if err := windowManager.Open(autoOpen); err != nil {
+				slog.Error("AUTO_OPEN 打开窗口失败", "name", autoOpen, "err", err)
+			}
+		}()
+	}
+
+	// 退出时关掉本地服务，别留悬挂的 listener
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Stop(ctx)
+	}()
+
+	_ = apiMgr // 业务按需取用：apiMgr.Get("example")
+
+	if err := app.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// userDataDir 用户配置目录。AI 设置、密钥都放这里（0600）。
+//
+// 三个候选依次退让：标准配置目录 → 可执行文件旁边 → 当前目录。
+// 拿不到目录不该让应用起不来，最坏情况只是设置存不住。
+//
+// 注意：setupLogging 里有一份相似的推导。刻意没抽公共函数 ——
+// 那里面还带着「文件写不进去就换下一个」的循环，语义不一样。
+func userDataDir() string {
+	if dir, err := os.UserConfigDir(); err == nil {
+		return filepath.Join(dir, appName)
+	}
+	if exe, err := os.Executable(); err == nil {
+		return filepath.Dir(exe)
+	}
+	return "."
+}
+
+// instanceID 单实例锁的标识。
+//
+// 必须稳定且唯一 —— 改了它等于放开多开。优先用 identifier（它本来就是
+// 全局唯一的 bundle id）；没配才退化到应用名。
+//
+// 调试期两个实例会互抢锁（wails3 dev 起的和装好的正式版用同一个 ID）：
+//
+//	APP_INSTANCE_ID=myapp.dev   # 临时换一个锁
+//	wails3 dev -tags dev        # 或加构建标签，自动加 .dev 后缀
+func instanceID(cfg *config.Config) string {
+	if v := strings.TrimSpace(os.Getenv("APP_INSTANCE_ID")); v != "" {
+		return v
+	}
+	base := strings.TrimSpace(cfg.App.Identifier)
+	if base == "" {
+		base = strings.TrimSpace(cfg.App.Name)
+	}
+	if base == "" {
+		base = appName
+	}
+	if devBuild {
+		base += ".dev"
+	}
+	return base
+}
+
+// warnFixedPort 检查「关闭多开 + 固定端口」这个会打架的组合。
+//
+// 内嵌服务默认用 127.0.0.1:0（系统分配），所以正常情况下碰不到这个问题。
+// 只有当用户既关了多开、又把端口写成固定值时才需要提醒 ——
+// 那时第二个实例会因为端口被占而监听失败，而它自己也察觉不到原因。
+//
+// 没用内嵌服务（server.enabled=false）的应用与这条无关。
+func warnFixedPort(cfg *config.Config) {
+	if cfg.App.SingleInstanceOrDefault() || !cfg.Server.Enabled {
+		return
+	}
+	_, port, err := net.SplitHostPort(cfg.Server.Addr)
+	if err != nil || port == "" || port == "0" {
+		return
+	}
+	slog.Warn("已关闭禁止多开，但内嵌服务用了固定端口：多开时第二个实例会监听失败",
+		"addr", cfg.Server.Addr,
+		"建议", "把 server.addr 的端口写回 0（系统分配），或重新开启 app.singleInstance")
+}
+
+// releasePageURL 在最坏情况下给前端一个能点的地址。
+// github provider 正常会从 release metadata 里取到 htmlURL，这个只是兜底：
+// 比如首次检查失败、或者 endpoint provider 没提供发布页字段时。
+func releasePageURL(cfg config.Update) string {
+	if cfg.Repository != "" {
+		return "https://github.com/" + cfg.Repository + "/releases/latest"
+	}
+	return cfg.ManifestURL
+}
+
+// appName 用作配置目录名。应用改名时只改这一处。
+const appName = "lanlink"
+
+// ignoreWriteErr 包一层 writer，吞掉写入错误。
+//
+// 专给 Windows GUI 下的 os.Stderr 用：那个句柄无效，每次写都报错，而
+// io.MultiWriter 的语义是「任何一个 writer 报错就整体失败、不再往下写」，
+// 会把真正需要写的日志文件一起拖死。
+type ignoreWriteErr struct{ w io.Writer }
+
+func (i ignoreWriteErr) Write(p []byte) (int, error) {
+	n, _ := i.w.Write(p)
+	if n == 0 {
+		return len(p), nil // 假装成功，别让 MultiWriter 短路
+	}
+	return n, nil
+}
+
+// setupLogging 把日志同时写进文件和控制台。
+//
+// 为什么必须有文件：Windows 构建带 -H windowsgui，进程没有控制台，os.Stderr
+// 是无效句柄 —— 只写 stderr 等于日志直接蒸发。而自更新在 Windows 上是全自动
+// 静默执行的（下载、替换、重启一气呵成），没有日志就完全无法判断它到底跑没跑、
+// 失败在哪一步。
+//
+// 顺序极其关键：文件放前面。曾经写成 io.MultiWriter(os.Stderr, f)，结果
+// stderr 写失败把 MultiWriter 短路，日志文件虽然被创建出来，却永远 0 字节 ——
+// OpenFile 也没报错，看起来一切正常。这个 bug 让一次自动更新故障排查了整整
+// 一个晚上。
+//
+// 返回的路径供调用方写进日志；拿不到就返回空串，不能因为日志写不了让应用起不来。
+func setupLogging() string {
+	lvl := slog.LevelInfo
+	if os.Getenv("LOG_LEVEL") == "debug" {
+		lvl = slog.LevelDebug
+	}
+	handlerOpts := &slog.HandlerOptions{Level: lvl}
+
+	var candidates []string
+	if dir, err := os.UserConfigDir(); err == nil {
+		candidates = append(candidates, filepath.Join(dir, appName))
+	}
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Dir(exe))
+	}
+
+	for _, dir := range candidates {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			continue
+		}
+		f, err := os.OpenFile(filepath.Join(dir, "app.log"),
+			os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if err != nil {
+			continue
+		}
+		w := io.MultiWriter(f, ignoreWriteErr{os.Stderr})
+		log.SetOutput(w)
+		slog.SetDefault(slog.New(slog.NewTextHandler(w, handlerOpts)))
+		return filepath.Join(dir, "app.log")
+	}
+
+	// 全都写不了：至少还能往控制台输出（开发环境可见）
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, handlerOpts)))
+	return ""
+}
+
+func init() {
+	logPath := setupLogging()
+	if logPath != "" {
+		slog.Info("日志已启用", "path", logPath)
+	} else {
+		slog.Warn("日志文件不可用，仅输出到控制台（Windows GUI 下将看不到任何日志）")
+	}
+}
+
+// bootOSGuard 启动前的系统版本门槛。
+//
+// Windows 10 以下直接退出，并弹一个原生提示框 ——
+// 界面依赖 WebView2，老系统上没有运行时，硬跑只会白窗口或闪退，
+// 用户看到的是「这软件坏了」。GUI 程序没有控制台，所以必须弹框。
+//
+// 非 Windows 平台恒为通过（开发机是 macOS，不受影响）。
+func bootOSGuard() error {
+	if err := platform.Check(); err != nil {
+		slog.Error("系统版本不受支持", "err", err)
+		platform.Warn("LanLink", err.Error())
+		return err
+	}
+	return nil
+}
+
+// ── 升级自检 / 演练（可选开关，不影响正常启动）───────────────
+
+func hasArg(args []string, want string) bool {
+	for _, a := range args {
+		if strings.TrimSpace(a) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// runUpdateProbe 打印一行 JSON 结果退出。
+// 0 = 检查成功（有无更新都算成功），1 = 检查失败（网络/限流/配置错）。
+func runUpdateProbe() int {
+	cfg, err := loadConfig()
+	if err != nil {
+		slog.Error("配置加载失败", "err", err)
+		return 1
+	}
+
+	platform, arch, current := runtime.GOOS, runtime.GOARCH, cfg.App.Version
+	for i, a := range os.Args {
+		next := func() string {
+			if i+1 < len(os.Args) {
+				return os.Args[i+1]
+			}
+			return ""
+		}
+		switch a {
+		case "--platform":
+			if v := next(); v != "" {
+				platform = v
+			}
+		case "--arch":
+			if v := next(); v != "" {
+				arch = v
+			}
+		case "--current":
+			if v := next(); v != "" {
+				current = v
+			}
+		}
+	}
+
+	res := update.Probe(context.Background(), cfg.Update, current, platform, arch)
+	stdout, _ := json.MarshalIndent(res, "", "  ")
+	os.Stdout.Write(stdout)
+	os.Stdout.Write([]byte("\n"))
+	if res.Err != "" {
+		return 1
+	}
+	return 0
+}
+
+// runUpdateInstall 真的执行一次更新：
+//
+//	Windows → 下载、校验、替换运行中的 exe、重启
+//	macOS   → 下载 dmg、校验、交给系统打开（挂载），之后用户自己拖进应用程序
+func runUpdateInstall() int {
+	cfg, err := loadConfig()
+	if err != nil {
+		slog.Error("配置加载失败", "err", err)
+		return 1
+	}
+	if !cfg.Update.Enabled {
+		slog.Error("自更新未启用（update.enabled=false）")
+		return 1
+	}
+
+	app := application.New(application.Options{
+		Name: appName,
+		Services: []application.Service{
+			application.NewService(&services.WindowService{}),
+		},
+	})
+	mgr := update.New(app, cfg.Update, cfg.App.Version, releasePageURL(cfg.Update))
+	if err := mgr.Setup(); err != nil {
+		slog.Error("初始化更新器失败", "err", err)
+		return 1
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	res, err := mgr.Check(ctx)
+	if err != nil {
+		slog.Error("检查更新失败", "err", err)
+		return 1
+	}
+	if res == nil || !res.Available {
+		slog.Info("没有可用更新，无需安装")
+		return 0
+	}
+	slog.Info("发现新版本，开始安装", "version", res.Version)
+	if err := mgr.Install(ctx); err != nil {
+		slog.Error("安装失败", "err", err)
+		return 1
+	}
+	return 0
+}

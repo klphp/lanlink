@@ -1,0 +1,240 @@
+name: Release
+
+# 发版契约（每个基于 lanlink 的应用都遵守，别改）
+#
+#   Windows  产物是 zip，里面只能有 <应用名>.exe 一个文件。
+#            Wails 的自更新器把「唯一顶层条目」顶替运行中的 exe，多放一个 README
+#            就报 "archive must contain exactly one top-level entry"，用户点更新
+#            毫无反应 —— 这个坑踩过一次，别再犯。
+#   macOS    只发 dmg，不发 zip。应用点更新时自己下载 dmg、校验和、交给系统打开，
+#            用户把 app 拖进「应用程序」。所以 dmg 必须有。
+#   命名     资产文件名必须同时含平台名与架构名（windows-amd64 / darwin-arm64），
+#            Wails 靠文件名匹配，写成 win-x64 会报 "has no asset for ..."。
+#   版本     tag（去掉 v）必须等于 config/app.yaml 里的 version —— 客户端比较的是
+#            内嵌版本，不一致就永远收不到更新，而且没有任何报错。
+#
+# 发布后由 verify job 跑 scripts/verify-release.sh 复核上面每一条，任一不符整轮失败。
+
+on:
+  push:
+    tags:
+      - "v*"
+  # 手动触发：只出产物不建 Release，用来验证 workflow 本身
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Windows 是主力目标
+          - os: windows-latest
+            platform: windows
+            arch: amd64
+          # Mac 两种芯片都要出 dmg：Intel 用 macos-13，Apple Silicon 用 macos-latest
+          - os: macos-13
+            platform: darwin
+            arch: amd64
+          - os: macos-latest
+            platform: darwin
+            arch: arm64
+          - os: ubuntu-latest
+            platform: linux
+            arch: amd64
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # Wails CLI 版本跟着 go.mod 里引用的 v3 走，避免 CLI 和库不匹配
+      - name: Install Wails CLI
+        shell: bash
+        run: |
+          version=$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)
+          echo "wails module = $version"
+          go install github.com/wailsapp/wails/v3/cmd/wails3@$version
+          echo "$HOME/go/bin" >> $GITHUB_PATH
+
+      # 早期闸门：tag 与配置版本不一致时客户端永远收不到更新
+      - name: Check tag matches config version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          CFG=$(grep -E "^  version:" config/app.yaml | head -1 | awk '{print $2}' | tr -d '"')
+          TAG="${GITHUB_REF_NAME#v}"
+          echo "config version = $CFG, tag = $TAG"
+          if [ "$CFG" != "$TAG" ]; then
+            echo "tag/config version mismatch: clients compare $CFG in config and will never see $TAG"
+            exit 1
+          fi
+
+      # Windows 图标 + manifest。manifest 里 assemblyIdentity 的版本必须是四段，
+      # 写成三段时 Windows 拒绝生成激活上下文，exe 双击毫无反应（踩过）。
+      - name: Embed Windows icon + manifest
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          go install github.com/akavel/rsrc@latest
+          $rsrc = "$(go env GOPATH)/bin/rsrc.exe"
+          & $rsrc -arch amd64 -ico build/windows/icon.ico -manifest build/windows/wails.exe.manifest -o rsrc_windows_amd64.syso
+          if (-not (Test-Path rsrc_windows_amd64.syso)) { throw "rsrc produced nothing" }
+          Get-Item rsrc_windows_amd64.syso | ForEach-Object { "syso = $($_.Length) bytes" }
+
+      - name: Build
+        shell: bash
+        run: |
+          cd frontend && npm ci && cd ..
+          wails3 build
+
+      - name: Verify Windows manifest in exe
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $exe = "bin/lanlink.exe"
+          $text = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($exe))
+          if ($text -notmatch 'version="\d+\.\d+\.\d+\.\d+"') {
+            throw "no four-part assemblyIdentity version inside the exe - manifest missing or malformed (three-part makes the app silently refuse to start)"
+          }
+          Write-Output "manifest version is four-part: ok"
+
+      - name: Verify Windows subsystem
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $b = [IO.File]::ReadAllBytes("bin/lanlink.exe")
+          $pe = [BitConverter]::ToInt32($b, 0x3C)
+          $sub = [BitConverter]::ToUInt16($b, $pe + 0x5C)
+          if ($sub -ne 2) { throw "artifact is a console program (subsystem=$sub); double-clicking would open an extra console window" }
+          Write-Output "subsystem=2 (windowsgui): ok"
+
+      - name: Package (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $ref = "$env:GITHUB_REF_NAME"
+          if ($ref -match '^v\d') { $version = $ref -replace '^v','' } else { $version = "0.0.0-dev" }
+          $name = "lanlink-$version-windows-amd64"
+          # 只能有 exe 一个文件：更新器要求唯一顶层条目
+          Compress-Archive -Path bin/lanlink.exe -DestinationPath "$name.zip" -CompressionLevel Optimal
+          Write-Output ("package = $name.zip " + (Get-Item "$name.zip").Length + " bytes")
+
+      - name: Package (macOS)
+        if: matrix.platform == 'darwin'
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_NAME" == v[0-9]* ]]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="0.0.0-dev"; fi
+          cd bin
+          wails3 package || true
+          APP=$(ls -d *.app 2>/dev/null | head -1)
+          if [ -z "$APP" ]; then echo "no .app produced"; exit 1; fi
+          echo "app = $APP"
+          # dmg 在临时目录里建、绝对路径输出，否则 hdiutil 会报 Resource busy
+          STAGE=$(mktemp -d)/stage
+          mkdir -p "$STAGE"
+          cp -R "$APP" "$STAGE/"
+          ln -sf /Applications "$STAGE/Applications"
+          OUTDMG="$PWD/../lanlink-${VERSION}-darwin-${{ matrix.arch }}.dmg"
+          ok=0
+          for attempt in 1 2 3; do
+            if hdiutil create -volname "lanlink" -srcfolder "$STAGE" \
+                 -ov -nospotlight -format UDZO "$OUTDMG" >/dev/null 2>&1; then ok=1; break; fi
+            echo "hdiutil attempt $attempt failed; retrying"; sleep 5
+          done
+          rm -rf "$(dirname "$STAGE")"
+          if [ "$ok" -ne 1 ]; then echo "could not build $OUTDMG"; exit 1; fi
+          ls -lh "$OUTDMG"
+
+      - name: Package (Linux)
+        if: matrix.platform == 'linux'
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_NAME" == v[0-9]* ]]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="0.0.0-dev"; fi
+          tar -czf "lanlink-${VERSION}-linux-amd64.tar.gz" -C bin lanlink
+          ls -lh lanlink-*-linux-*.tar.gz
+
+      # 校验和只防下载损坏 —— 文件和校验和放在同一个 release 里，
+      # 防不住同时改两者的人。要真防篡改必须配 Config.PublicKey 签名。
+      - name: Checksums
+        shell: bash
+        run: |
+          shopt -s nullglob
+          files=(lanlink-*.zip lanlink-*.tar.gz lanlink-*.dmg)
+          if command -v sha256sum >/dev/null; then
+            sha256sum "${files[@]}" > SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt
+          else
+            shasum -a 256 "${files[@]}" > SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt
+          fi
+          cat SHA256SUMS-${{ matrix.platform }}-${{ matrix.arch }}.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            lanlink-*.zip
+            lanlink-*.tar.gz
+            lanlink-*.dmg
+            SHA256SUMS-*.txt
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      # 汇总成单个 SHA256SUMS 发出去：配置里的 checksumAsset 指向它
+      - name: Merge checksums
+        shell: bash
+        run: |
+          cd dist
+          cat SHA256SUMS-*.txt > SHA256SUMS 2>/dev/null || true
+          rm -f SHA256SUMS-*.txt
+          ls -lh
+          cat SHA256SUMS
+
+      # 发布说明用仓库里的英文模板，不从提交信息生成（提交信息可以是中文）
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          name: lanlink ${{ github.ref_name }}
+          body_path: .github/release-notes.md
+          generate_release_notes: false
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+
+  # 发版后复核：机器判定这版能不能被客户端发现并安装，不靠人点
+  verify:
+    needs: release
+    runs-on: ubuntu-latest
+    if: always() && startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          chmod +x scripts/verify-release.sh
+          ./scripts/verify-release.sh "${GITHUB_REF_NAME}"

@@ -1,0 +1,20 @@
+.task
+.wails
+bin
+frontend/dist
+frontend/node_modules
+
+
+# 构建产物（bindings 保留 —— 克隆后不用先跑 generate 就能构建）
+bin/
+*.app
+*.exe
+
+# 系统
+.DS_Store
+
+# go build 默认输出（与目录同名）
+/lanlink
+
+# 内部开发笔记（规则 4：不进仓库）
+.local-notes/
