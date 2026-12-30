@@ -45,15 +45,39 @@ type Manager struct {
 
 	mu   sync.Mutex
 	open map[string]application.Window // name → 窗口实例
+
+	// currentWindow 取「当前活动窗口」，生产走 app.Window.Current()。
+	// 抽成字段是为单测能注入「Current() 返回的正是刚打开的那个窗口」
+	// 这种场景（托盘常驻时真机就是这行为，见 resolveParent）。
+	currentWindow func() application.Window
 }
 
 // NewManager 创建管理器。
 func NewManager(app *application.App, cfg config.WindowsConfig) *Manager {
-	return &Manager{
+	m := &Manager{
 		app:  app,
 		cfg:  cfg,
 		open: make(map[string]application.Window),
 	}
+	m.currentWindow = func() application.Window {
+		if m.app == nil || m.app.Window == nil {
+			return nil
+		}
+		return m.app.Window.Current()
+	}
+	return m
+}
+
+// activeWindow 取当前活动窗口。currentWindow 没设时（单测直接构造 Manager）
+// 退回读 m.app；两边都拿不到就返回 nil，不 panic。
+func (m *Manager) activeWindow() application.Window {
+	if m.currentWindow != nil {
+		return m.currentWindow()
+	}
+	if m.app == nil || m.app.Window == nil {
+		return nil
+	}
+	return m.app.Window.Current()
 }
 
 // Main 打开主窗口。
@@ -337,21 +361,33 @@ func (m *Manager) emitBlockState(blocked bool, by string) {
 // 优先级：配置里写死的 parent → 当前活动窗口。
 // 用「当前活动窗口」作为兜底是对的语义：从设置窗口里再点开一个对话框，
 // 它应该挂在设置窗口上，而不是飞回主窗口。
-func (m *Manager) resolveParent(def config.Window) application.Window {
-	if def.Parent != "" {
-		if p, ok := m.open[def.Parent]; ok {
-			return p
+func (m *Manager) resolveParent(def config.Window, self application.Window) application.Window {
+	// isSelf：接口值不一定可按指针比较，改走 Name() —— 窗口名在 Manager
+	// 里是唯一键（m.open 的 key）。
+	isSelf := func(w application.Window) bool {
+		if w == nil || self == nil {
+			return false
 		}
-		slog.Warn("配置的父窗口没打开，回退到当前活动窗口", "parent", def.Parent)
+		return w.Name() == self.Name()
 	}
 
-	// Current() 可能返回已销毁的窗口，判一下
-	if cur := m.app.Window.Current(); cur != nil {
+	if def.Parent != "" {
+		if p, ok := m.open[def.Parent]; ok && !isSelf(p) {
+			return p
+		}
+		slog.Warn("配置的父窗口没打开（或就是自己），回退到当前活动窗口", "parent", def.Parent)
+	}
+
+	// Current() 可能返回已销毁的窗口，也可能返回 self（托盘常驻首次开窗）
+	if cur := m.activeWindow(); cur != nil && !isSelf(cur) {
 		return cur
 	}
 
-	// 再退一步：拿任意一个已打开的窗口当父窗口，总比没有好
+	// 再退一步：拿任意一个已打开的窗口当父窗口，总比没有好 —— 同样排除自己
 	for _, w := range m.open {
+		if isSelf(w) {
+			continue
+		}
 		return w
 	}
 	return nil
@@ -371,7 +407,7 @@ func (m *Manager) centerOnParent(win application.Window, def config.Window) (app
 		return nil, 0, 0
 	}
 
-	parent := m.resolveParent(def)
+	parent := m.resolveParent(def, win)
 	if parent == nil {
 		return nil, 0, 0
 	}
