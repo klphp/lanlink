@@ -186,7 +186,6 @@ async function installUpdate() {
          完全不存在，界面和没有多语言时一样。 -->
     <div v-if="showLanguage" class="rounded-lg border border-border bg-card p-6">
       <h2 class="mb-1 text-sm font-semibold">{{ t("settings.language") }}</h2>
-      <p class="mb-3 text-xs text-muted-foreground">{{ t("settings.languageHint") }}</p>
       <div class="flex flex-wrap gap-2">
         <button
           v-for="l in available"

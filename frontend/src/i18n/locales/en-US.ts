@@ -139,7 +139,6 @@ export const enUS: Record<string, string> = {
   "settings.checkFailed": "Check failed",
 
   "settings.language": "Language",
-  "settings.languageHint": "Applies immediately and persists across restarts.",
 
   // ── Backend messages ──
   // The backend never ships sentences: internal/i18n returns keys like
