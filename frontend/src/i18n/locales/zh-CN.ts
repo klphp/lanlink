@@ -150,7 +150,6 @@ export const zhCN: Record<string, string> = {
 
   // ── 设置 · 语言 ──
   "settings.language": "语言",
-  "settings.languageHint": "切换后立即生效，重启后保持。",
 
   // ── 关于 ──
   // ── 后端文案 ──
