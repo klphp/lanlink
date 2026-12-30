@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "@nuxt/ui";
 
 /* ============================================================
    自托管字体：Host Grotesk（正文）/ Atkinson Hyperlegible Mono（等宽）
@@ -90,19 +91,46 @@
 /* ============================================================
    Design Tokens —— Wails3 桌面模板
    ------------------------------------------------------------
-   这一份是「跨项目统一」的关键：变量命名完全遵循 shadcn/ui 约定
+   这一份是「跨项目统一」的关键：变量命名沿用通用设计 token 约定
    （--background / --primary / --radius ...），所以：
 
-     · 本项目用 Tailwind 4 + shadcn-vue
+     · 本项目用 Tailwind 4 + Nuxt UI
      · 以后接 Tailwind 时直接 import 同一份 tokens
      · React / Svelte 项目也能复用同一套颜色和圆角
 
-   统一 UI 靠的是这几十个变量，不是共用组件代码 —— 各框架的
-   shadcn 实现不同，但 token 是纯 CSS，谁都能读。
+   统一 UI 靠的是这几十个变量，不是共用组件代码 —— 组件库
+   实现不同，但 token 是纯 CSS，谁都能读。
 
    颜色用 oklch：比 HSL 的明度感知更均匀，深浅主题切换时
    不会出现「某个色相特别亮」的跳变。
    ============================================================ */
+
+/* Nuxt UI 的组件变量接到本项目 token 上：组件库的默认色板不再生效，
+   两套主题（亮 / 暗）都跟着上面的石墨 + 暖琥珀走。 */
+:root,
+.dark {
+  --ui-radius: var(--radius);
+
+  --ui-bg: var(--background);
+  --ui-bg-muted: var(--muted);
+  --ui-bg-elevated: var(--card);
+  --ui-bg-accented: var(--accent);
+  --ui-bg-inverted: var(--foreground);
+
+  --ui-text: var(--foreground);
+  --ui-text-highlighted: var(--foreground);
+  --ui-text-toned: var(--muted-foreground);
+  --ui-text-muted: var(--muted-foreground);
+  --ui-text-dimmed: var(--muted-foreground);
+  --ui-text-inverted: var(--background);
+
+  --ui-border: var(--border);
+  --ui-border-muted: var(--border);
+  --ui-border-accented: var(--input);
+  --ui-border-inverted: var(--foreground);
+
+  --ui-primary: var(--primary);
+}
 
 @custom-variant dark (&:is(.dark *));
 

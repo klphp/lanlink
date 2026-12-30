@@ -229,7 +229,8 @@ async function openWindow(name: string) {
 </script>
 
 <template>
-  <div class="flex h-full flex-col">
+  <UApp>
+    <div class="flex h-full flex-col">
     <!-- 所有窗口都有标题栏：frameless 下这是唯一的拖动和关闭入口 -->
     <TitleBar
       :title="title"
@@ -286,7 +287,7 @@ async function openWindow(name: string) {
             <div class="rounded-lg border border-border bg-card p-6">
               <h2 class="mb-2 text-lg font-semibold">模板已跑通</h2>
               <p class="text-sm leading-relaxed text-muted-foreground">
-                Wails3 + Vue 3 + Tailwind 4 + shadcn-vue。标题栏按平台适配：
+                Wails3 + Vue 3 + Tailwind 4 + Nuxt UI。标题栏按平台适配：
                 macOS 用系统红绿灯（左上），Windows 用自绘控件（右上）。
               </p>
             </div>
@@ -350,7 +351,7 @@ internal/
   server/            内嵌 Gin 服务（127.0.0.1:0）
   api/               外部 API 客户端（重试/超时/鉴权）
 frontend/
-  src/assets/index.css   shadcn 设计 token
+  src/assets/index.css   设计 token
   src/components/        标题栏 / 侧边栏 / 主题 / 视图</pre>
             </div>
           </div>
@@ -361,4 +362,5 @@ frontend/
       </main>
     </div>
   </div>
+  </UApp>
 </template>

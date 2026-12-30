@@ -1,14 +1,6 @@
 import { createApp } from "vue";
+import ui from "@nuxt/ui/vue-plugin";
 import "./assets/index.css";
 import App from "./App.vue";
 
-// 首屏前先应用主题，避免亮色闪一下再变暗（FOUC）
-const saved = localStorage.getItem("lanlink-theme");
-if (
-  saved === "dark" ||
-  (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches)
-) {
-  document.documentElement.classList.add("dark");
-}
-
-createApp(App).mount("#app");
+createApp(App).use(ui).mount("#app");

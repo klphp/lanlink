@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
-import tailwindcss from "@tailwindcss/vite";
+import ui from "@nuxt/ui/vite";
 import wails from "@wailsio/runtime/plugins/vite";
 import { fileURLToPath, URL } from "node:url";
 
@@ -31,9 +31,21 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      // shadcn-vue 生成的文件内部都用 @/ 引用，必须配
+      // 组件统一用 @/ 引用源码，必须配
       "@": fileURLToPath(new URL("./src", import.meta.url)),
     },
   },
-  plugins: [vue(), tailwindcss(), wails("./bindings")],
+  plugins: [
+    vue(),
+    // Nuxt UI 自带 Tailwind 插件与组件/组合式函数自动导入
+    ui({
+      // 桌面应用离线运行：图标打包进产物，不走在线 API
+      icon: { mode: "svg", clientBundle: { scan: true } },
+      // 本应用没有路由（单窗口多视图），也没有用 Nuxt 的 colorMode：
+      // 主题由 src/composables/useTheme.ts 自己管 .dark 类，避免两边抢着切
+      router: false,
+      colorMode: false,
+    }),
+    wails("./bindings"),
+  ],
 });

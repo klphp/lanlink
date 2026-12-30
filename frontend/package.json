@@ -5,18 +5,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build:dev": "vue-tsc && vite build --minify false --mode development",
-    "build": "vue-tsc && vite build --mode production",
+    "build:dev": "vite build --minify false --mode development && vue-tsc --noEmit",
+    "build": "vite build --mode production && vue-tsc --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@iconify-json/lucide": "^1.2.170",
     "@lucide/vue": "^1.69.0",
+    "@nuxt/ui": "^4.13.3",
     "@vueuse/core": "^15.0.0",
     "@wailsio/runtime": "3.1.0",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
-    "tailwind-merge": "^3.7.0",
-    "tw-animate-css": "^1.4.0",
     "vue": "^3.2.45"
   },
   "devDependencies": {

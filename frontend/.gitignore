@@ -1,0 +1,3 @@
+# Nuxt UI 的 Vite 插件在启动时生成（vite build / dev 都会重写）
+auto-imports.d.ts
+components.d.ts

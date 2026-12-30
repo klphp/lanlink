@@ -50,7 +50,7 @@ const { t } = useI18n();
         <dt class="text-muted-foreground">框架</dt>
         <dd>Wails v3 + Vue 3</dd>
         <dt class="text-muted-foreground">样式</dt>
-        <dd>Tailwind 4 + shadcn-vue</dd>
+        <dd>Tailwind 4 + Nuxt UI</dd>
       </dl>
     </div>
   </div>

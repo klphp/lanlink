@@ -3,7 +3,7 @@
  * 设置视图。只放两件事：主题、更新。
  *
  * 刻意保持窄：设置项越多，真正要改的东西越难找。开发辅助信息（本地接口
- * 地址、怎么加 shadcn 组件）不属于用户设置，已经挪走。
+ * 地址、怎么加 Nuxt UI 组件）不属于用户设置，已经挪走。
  */
 import { computed, onMounted, ref } from "vue";
 import { Check, Loader2, Download, AlertCircle, CheckCircle2, Languages } from "@lucide/vue";
