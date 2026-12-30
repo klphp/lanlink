@@ -22,3 +22,4 @@ bin/
 # 仅本地保留，不进公开仓库
 docs/
 .hermes.md
+design/

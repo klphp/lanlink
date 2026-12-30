@@ -35,11 +35,6 @@ PC（macOS + Windows）上的内网协同与远程操作工具，技术栈 Wails
 ## 现状
 
 早期阶段：骨架已搭好。
-设计文档与可点的 HTML 原型在 [`design/`](design/)：
-
-- [`design/prototype/DESIGN-BRIEF.md`](design/prototype/DESIGN-BRIEF.md)：行为规则（唯一真源）
-- [`design/prototype/lanlink-prototype-v4.html`](design/prototype/lanlink-prototype-v4.html)：最新 UI 原型
-
 业务代码尚未开始。
 
 ## 构建

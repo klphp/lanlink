@@ -38,12 +38,7 @@ The effective behaviour is determined by the combination of both:
 
 ## Status
 
-Early stage: the skeleton is in place. Design documents and
-the clickable HTML prototype live in [`design/`](design/):
-
-- [`design/prototype/DESIGN-BRIEF.md`](design/prototype/DESIGN-BRIEF.md) — behaviour rules (single source of truth)
-- [`design/prototype/lanlink-prototype-v4.html`](design/prototype/lanlink-prototype-v4.html) — latest UI prototype
-
+Early stage: the skeleton is in place.
 Business code has not landed yet.
 
 ## Build
