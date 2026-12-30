@@ -36,8 +36,6 @@ The effective behaviour is determined by the combination of both:
 | Allow | Follow | Remote operations are accepted, and other devices may modify this device's settings. |
 | Deny | Own or Follow | All remote requests are rejected, including settings changes submitted under Follow. |
 
-Devices are peers: no host, no coordinator, and no election. Any device can initiate an operation against any other device.
-
 ## Status
 
 Early stage: the skeleton is in place. Design documents and
