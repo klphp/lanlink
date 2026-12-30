@@ -21,6 +21,12 @@ import * as clipboard$0 from "../clipboard/models.js";
 import * as pair$0 from "../pair/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as remote$0 from "../remote/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as screenshot$0 from "../screenshot/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as settings$0 from "../settings/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
@@ -33,6 +39,22 @@ import * as $models from "./models.js";
  */
 export function AttachPairing(ident: pair$0.Identity | null, pairing: pair$0.Pairing | null, fallbackName: string): $CancellablePromise<void> {
     return $Call.ByID(3134936835, ident, pairing, fallbackName);
+}
+
+/**
+ * AttachScreenshot 挂上跨机截屏发起方与本机截屏服务（main 构造后调用）。
+ */
+export function AttachScreenshot(shot: screenshot$0.Service | null, rc: remote$0.Client | null): $CancellablePromise<void> {
+    return $Call.ByID(4254065189, shot, rc);
+}
+
+/**
+ * CaptureRemote 让 deviceID 那台设备截取它的 displayID 屏幕，保存到本机
+ * screenshotDir，返回保存路径。对方操作权限为禁止 / 未授权 / 全黑帧时
+ * 原样返回 err.screenshot.* 错误码（文案含原因），不当成功。
+ */
+export function CaptureRemote(deviceID: string, displayID: string): $CancellablePromise<string> {
+    return $Call.ByID(3494787724, deviceID, displayID);
 }
 
 /**
@@ -81,6 +103,13 @@ export function MyDevice(): $CancellablePromise<$models.MyDevice> {
  */
 export function PairWith(code: string, deviceID: string): $CancellablePromise<void> {
     return $Call.ByID(404462072, code, deviceID);
+}
+
+/**
+ * RemoteDisplays 取对方设备的显示器列表（走可信通道 screen.displays）。
+ */
+export function RemoteDisplays(deviceID: string): $CancellablePromise<$models.Display[] | null> {
+    return $Call.ByID(2066710201, deviceID);
 }
 
 /**

@@ -206,3 +206,14 @@ func TestNilComponentsReturnUnavailable(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 }
+
+// TestScreenshotUnavailable 没有挂截屏组件时，两个新方法回 err.lanlink.unavailable。
+func TestScreenshotUnavailable(t *testing.T) {
+	svc := NewLanlinkService(nil, nil, nil, nil, nil, nil)
+	if _, err := svc.CaptureRemote("dev-1", "d1"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("CaptureRemote 应回 unavailable，得到 %v", err)
+	}
+	if _, err := svc.RemoteDisplays("dev-1"); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("RemoteDisplays 应回 unavailable，得到 %v", err)
+	}
+}

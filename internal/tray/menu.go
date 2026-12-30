@@ -24,9 +24,17 @@ type Item struct {
 	Action      func()
 }
 
-// Device 是设备列表里的一台设备（本轮只用到名字）。
+// Device 是设备列表里的一台设备。Displays 非空时「截取对方屏幕」里该设备
+// 展开成二级子菜单（每台显示器一项，ID 用于发起截屏，Label 显示名字+分辨率）。
 type Device struct {
-	Name string
+	Name     string
+	Displays []Display
+}
+
+// Display 对方设备的一台显示器（托盘菜单里的一项）。
+type Display struct {
+	ID    string
+	Label string
 }
 
 // Model 是构建菜单所需的全部输入。
@@ -44,9 +52,11 @@ type Model struct {
 	OnOpenSharedDir func(dir string)
 	OnControlDevice func(device string)
 	OnCaptureScreen func(device string)
-	OnSendFiles     func(device string)
-	OnViewClipboard func()
-	OnQuit          func()
+	// OnCaptureDisplay 选中某台设备的某块显示器时触发（二级菜单）。
+	OnCaptureDisplay func(device string, displayID string)
+	OnSendFiles      func(device string)
+	OnViewClipboard  func()
+	OnQuit           func()
 }
 
 // 菜单文案，按原型托盘菜单逐字照抄。
@@ -90,7 +100,7 @@ func BuildMenu(m Model) []Item {
 			Label:      LabelCapture,
 			Enabled:    hasDevices,
 			HasSubmenu: true,
-			Children:   deviceItems(m.Devices, m.OnCaptureScreen),
+			Children:   captureItems(m.Devices, m.OnCaptureScreen, m.OnCaptureDisplay),
 		},
 		{
 			Label:      LabelSendFiles,
@@ -146,6 +156,42 @@ func deviceItems(devices []Device, cb func(string)) []Item {
 			item.Action = func() { cb(name) }
 		}
 		out = append(out, item)
+	}
+	return out
+}
+
+// captureItems 生成「截取对方屏幕」子菜单：每台设备一项；该设备已有显示器
+// 列表时，设备项自身带二级子菜单（每台显示器一项），点显示器直接发起截屏。
+// 没有显示器列表时退回「点设备触发 cbDevice（去取列表 / 单显示器直接截）」。
+func captureItems(devices []Device, cbDevice func(string), cbDisplay func(string, string)) []Item {
+	if len(devices) == 0 {
+		return nil
+	}
+	out := make([]Item, 0, len(devices))
+	for _, d := range devices {
+		name := d.Name
+		if len(d.Displays) == 0 {
+			item := Item{Label: name, Enabled: true}
+			if cbDevice != nil {
+				item.Action = func() { cbDevice(name) }
+			}
+			out = append(out, item)
+			continue
+		}
+		sub := make([]Item, 0, len(d.Displays))
+		for _, dp := range d.Displays {
+			disp := dp
+			label := disp.Label
+			if label == "" {
+				label = disp.ID
+			}
+			it := Item{Label: label, Enabled: true}
+			if cbDisplay != nil {
+				it.Action = func() { cbDisplay(name, disp.ID) }
+			}
+			sub = append(sub, it)
+		}
+		out = append(out, Item{Label: name, Enabled: true, HasSubmenu: true, Children: sub})
 	}
 	return out
 }

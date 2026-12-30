@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,6 +25,8 @@ import (
 	"github.com/klphp/lanlink/internal/discovery"
 	"github.com/klphp/lanlink/internal/pair"
 	"github.com/klphp/lanlink/internal/platform"
+	"github.com/klphp/lanlink/internal/remote"
+	"github.com/klphp/lanlink/internal/screenshot"
 	"github.com/klphp/lanlink/internal/server"
 	"github.com/klphp/lanlink/internal/services"
 	"github.com/klphp/lanlink/internal/settings"
@@ -86,6 +90,12 @@ func main() {
 		svcIdent      *pair.Identity
 		svcPairing    *pair.Pairing
 		svcFallbackNm string
+		// 跨机截屏：本机截屏服务 + 发起方客户端（可信通道 screen.*）。
+		svcShot      *screenshot.Service
+		svcRemoteCli *remote.Client
+		// trayHooks 托盘建好后才赋值（截屏期间切「正在被截屏」图标 / 刷新菜单）。
+		traySetState  func(tray.State) error
+		trayRefreshFn func()
 	)
 	if deviceID, err := discovery.LoadOrCreateDeviceID(""); err != nil {
 		slog.Warn("设备 ID 不可用，局域网发现未启动（其余功能不受影响）", "err", err)
@@ -221,6 +231,43 @@ func main() {
 			})
 			slog.Info("发送文件接收端已就绪", "op", transfer.OpSend)
 
+			// ── 跨机截屏（可信通道 screen.displays / screen.capture）──
+			//
+			// 被截方不弹确认框：按本机「操作权限」自动应答（禁止 → 带原因的拒绝）。
+			// 截屏期间回调把托盘图标切到「正在被截屏」，结束恢复。
+			shotSvc := screenshot.New(screenshot.Options{Settings: settingsStore, Logger: slog.Default()})
+			svcShot = shotSvc
+			svcRemoteCli = remote.NewClient(ident, settingsStore, slog.Default())
+			rsrv := remote.NewServer(remote.ServerOptions{
+				Service: shotSvc,
+				Name:    func() string { return devName },
+				OpPerm: func() string {
+					if settingsStore != nil {
+						if cur, gerr := settingsStore.Get(); gerr == nil {
+							return cur.OpPermission
+						}
+					}
+					return settings.Default().OpPermission
+				},
+				OnCaptureState: func(active bool) {
+					if traySetState == nil {
+						return
+					}
+					if active {
+						if err := traySetState(tray.StateCaptured); err != nil {
+							slog.Warn("托盘切到正在被截屏失败", "err", err)
+						}
+						return
+					}
+					if err := traySetState(tray.StateIdle); err != nil {
+						slog.Warn("托盘恢复状态失败", "err", err)
+					}
+				},
+				Logger: slog.Default(),
+			})
+			rsrv.Register(pserver)
+			slog.Info("跨机截屏已就绪", "ops", remote.OpDisplays+","+remote.OpCapture)
+
 			// 发现层广播真实监听端口（TXT 仍带 id/name/ver）。
 			stopAdv, aerr := disc.Advertise(discovery.Advertisement{
 				ID: deviceID, Name: devName, Port: pserver.Port(),
@@ -263,6 +310,7 @@ func main() {
 	// 界面门面：直接拿 main 里已经构造好的四层实例（不另开第二份 Store）。
 	lanlinkSvc := services.NewLanlinkService(settingsStore, svcDisc, svcClip, svcSyncer, svcSender, svcPeers)
 	lanlinkSvc.AttachPairing(svcIdent, svcPairing, svcFallbackNm)
+	lanlinkSvc.AttachScreenshot(svcShot, svcRemoteCli)
 
 	// ── AI ──
 	//
@@ -385,19 +433,115 @@ func main() {
 	// 「退出 LanLink」与 macOS 的 Cmd+Q。
 	//
 	// 回调都从 main 注入：tray 包不认识窗口管理器，也不认识 app 全局。
-	trayApp := tray.New(app, tray.Model{
-		OnlineCount: 0, // 设备层未接入，恒为 0
-		OnOpenSettings: func() {
-			if err := windowManager.Open("settings"); err != nil {
-				slog.Error("托盘打开设置窗口失败", "err", err)
+	//
+	// 菜单里的设备项来自已配对记录；「截取对方屏幕」点设备后先取对方显示器
+	// 列表——只有一台显示器就直接截，多台则把显示器列表放回菜单（二级子菜单）
+	// 由用户选。失败一律 slog.Warn 留原因，不静默吞掉、不假成功。
+	var (
+		trayApp      *tray.Tray
+		trayDisplays = map[string][]tray.Display{} // 设备名 → 已取到的显示器列表
+		trayMu       sync.Mutex
+	)
+
+	deviceByName := func(name string) (services.Device, bool) {
+		for _, d := range lanlinkSvc.ListDevices() {
+			if d.Name == name {
+				return d, true
 			}
-		},
-		OnQuit: func() {
-			slog.Info("托盘退出 LanLink")
-			app.Quit()
-		},
-	})
-	_ = trayApp
+		}
+		return services.Device{}, false
+	}
+
+	captureNow := func(deviceID, displayID, deviceName string) {
+		path, err := lanlinkSvc.CaptureRemote(deviceID, displayID)
+		if err != nil {
+			slog.Warn("截取对方屏幕失败", "device", deviceName, "display", displayID, "err", err)
+			return
+		}
+		slog.Info("截取对方屏幕已保存", "device", deviceName, "path", path)
+	}
+
+	buildTrayModel := func() tray.Model {
+		online := 0
+		if svcDisc != nil {
+			for _, p := range svcDisc.List() {
+				if p.Online {
+					online++
+				}
+			}
+		}
+		var devs []tray.Device
+		if svcPeers != nil {
+			trayMu.Lock()
+			for _, p := range svcPeers.List() {
+				devs = append(devs, tray.Device{Name: p.Name, Displays: trayDisplays[p.Name]})
+			}
+			trayMu.Unlock()
+		}
+		return tray.Model{
+			OnlineCount: online,
+			Devices:     devs,
+			OnOpenSettings: func() {
+				if err := windowManager.Open("settings"); err != nil {
+					slog.Error("托盘打开设置窗口失败", "err", err)
+				}
+			},
+			OnCaptureDisplay: func(device, displayID string) {
+				dev, ok := deviceByName(device)
+				if !ok {
+					slog.Warn("截取对方屏幕：设备不在列表里", "device", device)
+					return
+				}
+				captureNow(dev.ID, displayID, device)
+			},
+			OnCaptureScreen: func(device string) {
+				dev, ok := deviceByName(device)
+				if !ok {
+					slog.Warn("截取对方屏幕：设备不在列表里", "device", device)
+					return
+				}
+				ds, err := lanlinkSvc.RemoteDisplays(dev.ID)
+				if err != nil {
+					slog.Warn("取对方显示器列表失败", "device", device, "err", err)
+					return
+				}
+				if len(ds) == 0 {
+					slog.Warn("对方没有可用显示器", "device", device)
+					return
+				}
+				if len(ds) == 1 {
+					captureNow(dev.ID, ds[0].ID, device)
+					return
+				}
+				items := make([]tray.Display, 0, len(ds))
+				for _, d := range ds {
+					label := d.Name
+					if label == "" {
+						label = fmt.Sprintf("显示器 %s", d.ID)
+					}
+					if d.Primary {
+						label += "（主屏）"
+					}
+					label += fmt.Sprintf(" %dx%d", d.Width, d.Height)
+					items = append(items, tray.Display{ID: d.ID, Label: label})
+				}
+				trayMu.Lock()
+				trayDisplays[device] = items
+				trayMu.Unlock()
+				if trayRefreshFn != nil {
+					trayRefreshFn()
+				}
+			},
+			OnQuit: func() {
+				slog.Info("托盘退出 LanLink")
+				app.Quit()
+			},
+		}
+	}
+
+	trayApp = tray.New(app, buildTrayModel())
+	traySetState = trayApp.SetState
+	trayRefreshFn = func() { trayApp.Refresh(buildTrayModel()) }
 
 	// 调试开关：AUTO_OPEN=settings 启动后自动打开指定窗口。
 	//

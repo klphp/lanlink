@@ -207,3 +207,48 @@ func TestIconBytesUnknownStateErrors(t *testing.T) {
 		t.Error("未知状态应报错，而不是返回空图标")
 	}
 }
+
+func TestBuildMenuCaptureDisplaysTwoLevel(t *testing.T) {
+	var gotDevice, gotDisplay string
+	m := BuildMenu(Model{
+		Devices: []Device{
+			{Name: "Mac-B", Displays: []Display{{ID: "69734406", Label: "DELL U2720Q（主屏） 3840x2400"}, {ID: "2", Label: "内建显示器 1440x900"}}},
+			{Name: "Mac-C"},
+		},
+		OnCaptureScreen:  func(d string) { gotDevice = d },
+		OnCaptureDisplay: func(d, id string) { gotDevice, gotDisplay = d, id },
+	})
+	it, ok := findItem(m, LabelCapture)
+	if !ok || !it.Enabled {
+		t.Fatalf("截取对方屏幕应可点")
+	}
+	if len(it.Children) != 2 {
+		t.Fatalf("应有 2 台设备，得到 %d", len(it.Children))
+	}
+	if len(it.Children[0].Children) != 2 {
+		t.Fatalf("有显示器的设备应展开二级子菜单 2 项，得到 %d", len(it.Children[0].Children))
+	}
+	it.Children[0].Children[1].Action()
+	if gotDevice != "Mac-B" || gotDisplay != "2" {
+		t.Errorf("点显示器应回传设备与显示器 ID，得到 %q %q", gotDevice, gotDisplay)
+	}
+	if len(it.Children[1].Children) != 0 {
+		t.Fatalf("没有显示器列表的设备不应有二级子菜单")
+	}
+	gotDevice, gotDisplay = "", ""
+	it.Children[1].Action()
+	if gotDevice != "Mac-C" || gotDisplay != "" {
+		t.Errorf("无显示器列表时应回退到设备级回调，得到 %q %q", gotDevice, gotDisplay)
+	}
+}
+
+func TestBuildMenuCaptureDisplaysEmptyDisabled(t *testing.T) {
+	m := BuildMenu(Model{})
+	it, ok := findItem(m, LabelCapture)
+	if !ok {
+		t.Fatal("缺少截取对方屏幕")
+	}
+	if it.Enabled {
+		t.Error("0 台设备时截取对方屏幕应置灰")
+	}
+}

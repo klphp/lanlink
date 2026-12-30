@@ -13,6 +13,8 @@ import (
 	"github.com/klphp/lanlink/internal/clipboard"
 	"github.com/klphp/lanlink/internal/discovery"
 	"github.com/klphp/lanlink/internal/pair"
+	"github.com/klphp/lanlink/internal/remote"
+	"github.com/klphp/lanlink/internal/screenshot"
 	"github.com/klphp/lanlink/internal/settings"
 	"github.com/klphp/lanlink/internal/transfer"
 )
@@ -73,6 +75,10 @@ type LanlinkService struct {
 	pairAddr string
 	// fallbackName 设置里 deviceName 留空时的本机显示名（启动时算好的 hostname）。
 	fallbackName string
+
+	// remote 跨机截屏发起方（走可信通道）；shot 本机截屏服务（暂存给后续方法用）。
+	remote *remote.Client
+	shot   *screenshot.Service
 }
 
 // AttachPairing 挂上配对所需的本机身份、配对服务端与回退显示名。
@@ -84,6 +90,65 @@ func (s *LanlinkService) AttachPairing(ident *pair.Identity, pairing *pair.Pairi
 	s.ident = ident
 	s.pairing = pairing
 	s.fallbackName = fallbackName
+}
+
+// AttachScreenshot 挂上跨机截屏发起方与本机截屏服务（main 构造后调用）。
+func (s *LanlinkService) AttachScreenshot(shot *screenshot.Service, rc *remote.Client) {
+	if s == nil {
+		return
+	}
+	s.shot = shot
+	s.remote = rc
+}
+
+// Display 对方设备的一块显示器（服务层视图，供界面用）。
+type Display struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name"`
+	Width   int     `json:"width"`
+	Height  int     `json:"height"`
+	Primary bool    `json:"primary"`
+	Scale   float64 `json:"scale"`
+}
+
+// RemoteDisplays 取对方设备的显示器列表（走可信通道 screen.displays）。
+func (s *LanlinkService) RemoteDisplays(deviceID string) ([]Display, error) {
+	if s == nil || s.remote == nil || s.peers == nil {
+		return nil, ErrUnavailable
+	}
+	id := strings.TrimSpace(deviceID)
+	peer, ok := s.peers.Get(id)
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrDeviceNotPaired, id)
+	}
+	ds, err := s.remote.Displays(context.Background(), peer)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Display, 0, len(ds))
+	for _, d := range ds {
+		out = append(out, Display{ID: d.ID, Name: d.Name, Width: d.Width, Height: d.Height, Primary: d.Primary})
+	}
+	return out, nil
+}
+
+// CaptureRemote 让 deviceID 那台设备截取它的 displayID 屏幕，保存到本机
+// screenshotDir，返回保存路径。对方操作权限为禁止 / 未授权 / 全黑帧时
+// 原样返回 err.screenshot.* 错误码（文案含原因），不当成功。
+func (s *LanlinkService) CaptureRemote(deviceID string, displayID string) (string, error) {
+	if s == nil || s.remote == nil || s.peers == nil {
+		return "", ErrUnavailable
+	}
+	id := strings.TrimSpace(deviceID)
+	peer, ok := s.peers.Get(id)
+	if !ok {
+		return "", fmt.Errorf("%w: %s", ErrDeviceNotPaired, id)
+	}
+	path, err := s.remote.Capture(context.Background(), peer, displayID)
+	if err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // NewLanlinkService 构造门面。各参数允许为 nil（对应功能在启动时没起来），

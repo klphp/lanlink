@@ -53,6 +53,18 @@ export interface Device {
 }
 
 /**
+ * Display 对方设备的一块显示器（服务层视图，供界面用）。
+ */
+export interface Display {
+    "id": string;
+    "name": string;
+    "width": number;
+    "height": number;
+    "primary": boolean;
+    "scale": number;
+}
+
+/**
  * I18nInfo 前端初始化翻译用的配置快照。
  */
 export interface I18nInfo {

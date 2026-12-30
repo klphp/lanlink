@@ -19,6 +19,7 @@ export type {
     ChatInput,
     ChatResult,
     Device,
+    Display,
     I18nInfo,
     Info,
     MyDevice,
