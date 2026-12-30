@@ -148,6 +148,14 @@ export interface SaveSettingsInput {
 }
 
 /**
+ * SharedDir 一条共享目录（给界面用）。
+ */
+export interface SharedDir {
+    "path": string;
+    "access": string;
+}
+
+/**
  * TestResult 连通性测试结果。
  */
 export interface TestResult {
