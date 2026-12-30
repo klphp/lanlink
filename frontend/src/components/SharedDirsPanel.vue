@@ -88,20 +88,19 @@ async function removeDir(d: SharedDir) {
   }
 }
 
-// ── 新增 ──
-const newAccess = ref<Access>("ro");
+// ── 添加 ──
 const adding = ref(false);
 const addError = ref("");
 
-// 选择目录：弹系统目录选择框，非空就用当前所选权限直接添加；取消（空串）什么都不做
-async function chooseDir() {
+// 添加：弹系统目录选择框，选到后按默认权限 ro（只读）直接添加；取消（空串）什么都不做
+async function addDir() {
   if (adding.value) return;
   adding.value = true;
   addError.value = "";
   try {
     const picked = await LanlinkService.PickSharedDir();
     if (!picked) return;
-    await LanlinkService.AddSharedDir(picked, newAccess.value);
+    await LanlinkService.AddSharedDir(picked, "ro");
     await load();
   } catch (e) {
     addError.value = formatError(e);
@@ -119,19 +118,34 @@ onMounted(load);
       <h2 class="shrink-0 text-sm font-semibold">
         {{ t("settings.shared.title") }}
       </h2>
-      <UButton
-        size="xs"
-        color="neutral"
-        variant="outline"
-        class="shrink-0 whitespace-nowrap"
-        :loading="loading"
-        :label="loading ? t('settings.shared.refreshing') : t('settings.shared.refresh')"
-        @click="load"
-      />
+      <div class="flex shrink-0 items-center gap-2">
+        <UButton
+          size="xs"
+          color="primary"
+          variant="solid"
+          class="shrink-0 whitespace-nowrap"
+          :loading="adding"
+          :label="t('settings.shared.add')"
+          @click="addDir"
+        />
+        <UButton
+          size="xs"
+          color="neutral"
+          variant="outline"
+          class="shrink-0 whitespace-nowrap"
+          :loading="loading"
+          :label="loading ? t('settings.shared.refreshing') : t('settings.shared.refresh')"
+          @click="load"
+        />
+      </div>
     </div>
 
     <div v-if="loadError" class="mb-2 text-xs text-destructive">
       {{ loadError }}
+    </div>
+
+    <div v-if="addError" class="mb-2 text-xs text-destructive">
+      {{ addError }}
     </div>
 
     <div
@@ -184,37 +198,6 @@ onMounted(load);
         <div v-if="rowErrors[d.path]" class="mt-2 text-xs text-destructive">
           {{ rowErrors[d.path] }}
         </div>
-      </div>
-    </div>
-
-    <!-- 新增一行：选权限 + 选择目录（选完直接添加） -->
-    <div class="mt-4 rounded-md border border-border/70 p-3">
-      <div class="flex flex-wrap items-center gap-2">
-        <UFieldGroup class="shrink-0">
-          <UButton
-            v-for="a in accessOptions"
-            :key="a"
-            size="xs"
-            class="whitespace-nowrap shrink-0"
-            :color="newAccess === a ? 'primary' : 'neutral'"
-            :variant="newAccess === a ? 'solid' : 'outline'"
-            :disabled="adding"
-            :label="t(`settings.shared.access.${a}`)"
-            @click="newAccess = a"
-          />
-        </UFieldGroup>
-        <UButton
-          size="xs"
-          color="primary"
-          variant="solid"
-          class="shrink-0 whitespace-nowrap"
-          :loading="adding"
-          :label="t('settings.shared.choose')"
-          @click="chooseDir"
-        />
-      </div>
-      <div v-if="addError" class="mt-2 text-xs text-destructive">
-        {{ addError }}
       </div>
     </div>
   </div>

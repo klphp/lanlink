@@ -88,7 +88,6 @@ export const zhCN: Record<string, string> = {
   "settings.shared.empty": "还没有共享任何目录。",
   "settings.shared.remove": "移除",
   "settings.shared.add": "添加",
-  "settings.shared.choose": "选择目录",
   "settings.shared.working": "处理中…",
   "settings.shared.access.ro": "只读",
   "settings.shared.access.rw": "读写",

@@ -77,7 +77,6 @@ export const enUS: Record<string, string> = {
   "settings.shared.empty": "No folders shared yet.",
   "settings.shared.remove": "Remove",
   "settings.shared.add": "Add",
-  "settings.shared.choose": "Choose folder",
   "settings.shared.working": "Working…",
   "settings.shared.access.ro": "Read-only",
   "settings.shared.access.rw": "Read/write",
