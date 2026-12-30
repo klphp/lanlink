@@ -18,11 +18,22 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as clipboard$0 from "../clipboard/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as pair$0 from "../pair/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as settings$0 from "../settings/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
+
+/**
+ * AttachPairing 挂上配对所需的本机身份、配对服务端与回退显示名。
+ * 与构造分两步是为了不动已有构造签名（老调用方与测试不受影响）。
+ */
+export function AttachPairing(ident: pair$0.Identity | null, pairing: pair$0.Pairing | null, fallbackName: string): $CancellablePromise<void> {
+    return $Call.ByID(3134936835, ident, pairing, fallbackName);
+}
 
 /**
  * ClearClipboard 本机清空未锁定的条目（锁定条目保留，既有语义不变）。
@@ -54,6 +65,25 @@ export function ListDevices(): $CancellablePromise<$models.Device[] | null> {
 }
 
 /**
+ * MyDevice 返回本机的设备 ID、名称与公钥指纹。
+ */
+export function MyDevice(): $CancellablePromise<$models.MyDevice> {
+    return $Call.ByID(2657142912);
+}
+
+/**
+ * PairWith 用对方的配对码 + 设备 ID（来自 discovery）发起配对。
+ * 
+ * 地址取发现层看到的那台设备（host 部分，端口固定走配对端口）；设备 ID 找不到
+ * 返回 err.lanlink.deviceNotFound。码不对/过期/已用过由 pair 层给明确错误码
+ * （err.pair.badCode / err.pair.codeExpired / err.pair.codeUsed），网络不通
+ * 返回 err.pair.dialFailed。
+ */
+export function PairWith(code: string, deviceID: string): $CancellablePromise<void> {
+    return $Call.ByID(404462072, code, deviceID);
+}
+
+/**
  * RemoveClipboard 本机删除一条。删不掉（不存在）返回 err.clipboard.notFound。
  * 删完只广播一条删除通知，对端按规则会忽略（删除只有本机可做）。
  */
@@ -77,6 +107,21 @@ export function SendFile(deviceID: string, paths: string[] | null): $Cancellable
  */
 export function SetClipboardLocked(id: string, locked: boolean): $CancellablePromise<void> {
     return $Call.ByID(2717574868, id, locked);
+}
+
+/**
+ * StartPairing 生成并返回本机的一次性配对码（6 位数字，默认 5 分钟有效）。
+ * 第二次调用会作废上一个码。返回的 expiresAt 是 RFC3339（UTC）。
+ */
+export function StartPairing(): $CancellablePromise<[string, string]> {
+    return $Call.ByID(4005237524);
+}
+
+/**
+ * Unpair 从本机配对记录里删掉一台设备（只删本机这份）。
+ */
+export function Unpair(deviceID: string): $CancellablePromise<void> {
+    return $Call.ByID(218299359, deviceID);
 }
 
 /**

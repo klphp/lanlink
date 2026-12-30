@@ -94,6 +94,15 @@ export interface Info {
 }
 
 /**
+ * MyDevice 本机身份（界面用来显示自己的设备名与公钥指纹）。
+ */
+export interface MyDevice {
+    "id": string;
+    "name": string;
+    "fingerprint": string;
+}
+
+/**
  * SaveSettingsInput 保存设置的入参。
  * 
  * APIKey 为空表示「保持原样」而不是「清空」—— 前端拿不到原文，

@@ -21,6 +21,7 @@ export type {
     Device,
     I18nInfo,
     Info,
+    MyDevice,
     SaveSettingsInput,
     TestResult
 } from "./models.js";

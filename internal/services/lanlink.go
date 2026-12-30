@@ -64,6 +64,26 @@ type LanlinkService struct {
 	syncer   *clipboard.Syncer
 	sender   *transfer.Sender
 	peers    *pair.Peers
+
+	// 配对（同一批实例，main 在构造后 AttachPairing 挂上）。
+	ident *pair.Identity
+	// pairing 本机配对服务端（持有待用配对码并监听配对端口）。
+	pairing *pair.Pairing
+	// pairAddr 配对地址覆盖（测试用 host:port）：空则从发现层取 host。
+	pairAddr string
+	// fallbackName 设置里 deviceName 留空时的本机显示名（启动时算好的 hostname）。
+	fallbackName string
+}
+
+// AttachPairing 挂上配对所需的本机身份、配对服务端与回退显示名。
+// 与构造分两步是为了不动已有构造签名（老调用方与测试不受影响）。
+func (s *LanlinkService) AttachPairing(ident *pair.Identity, pairing *pair.Pairing, fallbackName string) {
+	if s == nil {
+		return
+	}
+	s.ident = ident
+	s.pairing = pairing
+	s.fallbackName = fallbackName
 }
 
 // NewLanlinkService 构造门面。各参数允许为 nil（对应功能在启动时没起来），

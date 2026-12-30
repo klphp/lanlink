@@ -82,6 +82,10 @@ func main() {
 		svcSyncer *clipboard.Syncer
 		svcPeers  *pair.Peers
 		svcSender *transfer.Sender
+		// 配对（一次性文本码）：本机身份、配对服务端、回退显示名。
+		svcIdent      *pair.Identity
+		svcPairing    *pair.Pairing
+		svcFallbackNm string
 	)
 	if deviceID, err := discovery.LoadOrCreateDeviceID(""); err != nil {
 		slog.Warn("设备 ID 不可用，局域网发现未启动（其余功能不受影响）", "err", err)
@@ -133,6 +137,19 @@ func main() {
 		} else {
 			defer pserver.Close()
 			svcPeers = pstore
+			svcIdent = ident
+			svcFallbackNm = devName
+			// 配对服务端（一次性文本码）：独立端口，起不来只影响配对码，
+			// 可信通道与其余功能照旧。
+			if pr := pair.NewPairing(ident, pstore, pair.PairingOptions{Name: devName}); pr != nil {
+				if err := pr.Start(); err != nil {
+					slog.Warn("配对端口启动失败（配对码不可用，其余不受影响）", "err", err)
+				} else {
+					defer pr.Close()
+					svcPairing = pr
+					slog.Info("配对服务已启动", "port", pr.Port())
+				}
+			}
 
 			// ── 剪贴板历史（后端层，本轮不接界面）──
 			//
@@ -245,6 +262,7 @@ func main() {
 
 	// 界面门面：直接拿 main 里已经构造好的四层实例（不另开第二份 Store）。
 	lanlinkSvc := services.NewLanlinkService(settingsStore, svcDisc, svcClip, svcSyncer, svcSender, svcPeers)
+	lanlinkSvc.AttachPairing(svcIdent, svcPairing, svcFallbackNm)
 
 	// ── AI ──
 	//
