@@ -49,12 +49,12 @@ print(f"  {out}")
 PY
 
 echo "-- 3) self-check (no window, no release needed) --"
-if ! CGO_ENABLED=1 go build -tags production -o bin/lanlink . ; then
+if ! CGO_ENABLED=1 go build -tags production -o bin/LanLink . ; then
   echo "build failed" >&2
   exit 1
 fi
-APP_CONFIG="$DEVCFG" ./bin/lanlink --check-update | tee /tmp/update-probe.json
+APP_CONFIG="$DEVCFG" ./bin/LanLink --check-update | tee /tmp/update-probe.json
 
 echo
 echo "verdict: available=true with an asset and checksum=ok means the whole chain works."
-echo "to verify what the UI says, run: ./bin/lanlink (config already points at the local source)"
+echo "to verify what the UI says, run: ./bin/LanLink (config already points at the local source)"

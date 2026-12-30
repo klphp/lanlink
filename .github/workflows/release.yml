@@ -106,7 +106,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          $exe = "bin/lanlink.exe"
+          $exe = "bin/LanLink.exe"
           $text = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($exe))
           if ($text -notmatch 'version="\d+\.\d+\.\d+\.\d+"') {
             throw "no four-part assemblyIdentity version inside the exe - manifest missing or malformed (three-part makes the app silently refuse to start)"
@@ -117,7 +117,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          $b = [IO.File]::ReadAllBytes("bin/lanlink.exe")
+          $b = [IO.File]::ReadAllBytes("bin/LanLink.exe")
           $pe = [BitConverter]::ToInt32($b, 0x3C)
           $sub = [BitConverter]::ToUInt16($b, $pe + 0x5C)
           if ($sub -ne 2) { throw "artifact is a console program (subsystem=$sub); double-clicking would open an extra console window" }
@@ -131,7 +131,7 @@ jobs:
           if ($ref -match '^v\d') { $version = $ref -replace '^v','' } else { $version = "0.0.0-dev" }
           $name = "lanlink-$version-windows-amd64"
           # 只能有 exe 一个文件：更新器要求唯一顶层条目
-          Compress-Archive -Path bin/lanlink.exe -DestinationPath "$name.zip" -CompressionLevel Optimal
+          Compress-Archive -Path bin/LanLink.exe -DestinationPath "$name.zip" -CompressionLevel Optimal
           Write-Output ("package = $name.zip " + (Get-Item "$name.zip").Length + " bytes")
 
       - name: Package (macOS)
@@ -152,7 +152,7 @@ jobs:
           OUTDMG="$PWD/../lanlink-${VERSION}-darwin-${{ matrix.arch }}.dmg"
           ok=0
           for attempt in 1 2 3; do
-            if hdiutil create -volname "lanlink" -srcfolder "$STAGE" \
+            if hdiutil create -volname "LanLink" -srcfolder "$STAGE" \
                  -ov -nospotlight -format UDZO "$OUTDMG" >/dev/null 2>&1; then ok=1; break; fi
             echo "hdiutil attempt $attempt failed; retrying"; sleep 5
           done
@@ -165,7 +165,7 @@ jobs:
         shell: bash
         run: |
           if [[ "$GITHUB_REF_NAME" == v[0-9]* ]]; then VERSION="${GITHUB_REF_NAME#v}"; else VERSION="0.0.0-dev"; fi
-          tar -czf "lanlink-${VERSION}-linux-amd64.tar.gz" -C bin lanlink
+          tar -czf "lanlink-${VERSION}-linux-amd64.tar.gz" -C bin LanLink
           ls -lh lanlink-*-linux-*.tar.gz
 
       # 校验和只防下载损坏 —— 文件和校验和放在同一个 release 里，

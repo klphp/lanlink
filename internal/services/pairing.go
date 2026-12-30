@@ -115,5 +115,5 @@ func (s *LanlinkService) deviceName() string {
 	if s.fallbackName != "" {
 		return s.fallbackName
 	}
-	return "lanlink"
+	return "LanLink"
 }

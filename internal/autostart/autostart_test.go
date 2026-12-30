@@ -29,7 +29,7 @@ func newDarwinManager(t *testing.T) (*Manager, string, *fakeRunner) {
 	t.Helper()
 	home := t.TempDir()
 	run := &fakeRunner{}
-	m := New(Options{GOOS: "darwin", Home: home, Exe: "/Applications/LanLink.app/Contents/MacOS/lanlink", Run: run})
+	m := New(Options{GOOS: "darwin", Home: home, Exe: "/Applications/LanLink.app/Contents/MacOS/LanLink", Run: run})
 	return m, home, run
 }
 
@@ -45,7 +45,7 @@ func TestDarwinEnableWritesPlistAndBootstraps(t *testing.T) {
 		t.Fatalf("读 plist: %v", err)
 	}
 	body := string(data)
-	for _, want := range []string{"com.klphp.lanlink", "/Applications/LanLink.app/Contents/MacOS/lanlink", "<key>RunAtLoad</key>", "<true/>"} {
+	for _, want := range []string{"com.klphp.lanlink", "/Applications/LanLink.app/Contents/MacOS/LanLink", "<key>RunAtLoad</key>", "<true/>"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("plist 里缺少 %q：\n%s", want, body)
 		}
