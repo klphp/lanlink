@@ -96,6 +96,12 @@ func (s *WindowService) ResizeToContent(width, height int) error {
 		}
 	}
 
+	// 固定上限：内容再长窗口也不超过 750，超出部分走窗口内滚动
+	const maxContentHeight = 750
+	if height > maxContentHeight {
+		height = maxContentHeight
+	}
+
 	w.SetSize(width, height)
 	return nil
 }

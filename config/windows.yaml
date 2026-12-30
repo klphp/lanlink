@@ -15,7 +15,7 @@ windows:
   main:
     title: LanLink
     width: 1400
-    height: 900
+    height: 750
     minWidth: 900
     minHeight: 600
     url: /
