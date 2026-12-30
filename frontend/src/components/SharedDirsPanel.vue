@@ -11,45 +11,13 @@ import { onMounted, ref } from "vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { SharedDir } from "../../bindings/github.com/klphp/lanlink/internal/services/models.js";
 import { useI18n } from "../i18n";
+import { formatError } from "../utils/formatError";
 
-const { t, tErr } = useI18n();
+const { t } = useI18n();
 
 /** 权限取值，与 internal/shared 的 ro / rw / modify 一一对应。 */
 const accessOptions = ["ro", "rw", "modify"] as const;
 type Access = (typeof accessOptions)[number];
-
-/**
- * 把后端错误转成一句话。
- *
- * 后端约定是 `err.<域>.<名>` 或 `err.<域>.<名>|<detail>`，走 tErr 翻译；
- * 服务层会用 `%w: %w` 把两个键包在一起（`err.shared.updateFailed: err.shared.badPath：…`），
- * 这时 tErr 查不到整串会原样显示键名 —— 这里拆出第一个键查词条，
- * 余下的部分当补充说明附在括号里。
- */
-function formatError(e: unknown): string {
-  const raw =
-    typeof e === "string" ? e : ((e as any)?.message ?? String(e ?? ""));
-  const text = tErr(e);
-  if (!text.startsWith("err.")) return text;
-  const m = raw.match(/err\.[A-Za-z0-9_.]+/);
-  if (!m) return text;
-  const key = m[0];
-  const translated = t(key);
-  if (translated === key) return text;
-  const rest = raw
-    .slice(raw.indexOf(key) + key.length)
-    .replace(/^[\s:：]+/, "");
-  if (!rest) return translated;
-  // 嵌套的第二个键（err.shared.badPath）直接翻成句子，别把键名丢给用户看
-  const nested = rest.match(/^(err\.[A-Za-z0-9_.]+)/);
-  if (nested && t(nested[1]) !== nested[1]) {
-    const tail = rest
-      .slice(nested[1].length)
-      .replace(/^[\s:：]+/, "");
-    return tail ? `${translated}：${t(nested[1])}${tail}` : `${translated}：${t(nested[1])}`;
-  }
-  return `${translated}（${rest}）`;
-}
 
 // ── 列表 ──
 const dirs = ref<SharedDir[]>([]);
@@ -71,6 +39,8 @@ async function load() {
   try {
     const list = await LanlinkService.ListSharedDirs();
     dirs.value = Array.isArray(list) ? [...list] : [];
+    // 重拉成功后清掉上一轮的逐行错误，免得别的行残留旧提示
+    rowErrors.value = {};
   } catch (e) {
     loadError.value = formatError(e);
   } finally {
@@ -78,12 +48,19 @@ async function load() {
   }
 }
 
-function normalizedAccess(a: string): Access {
-  return a === "ro" || a === "rw" || a === "modify" ? a : "ro";
+/**
+ * 权限值归一：只认后端约定的 ro / rw / modify。
+ * 未知值返回空串 —— 三档都不高亮，而不是假装成 ro。
+ */
+function normalizedAccess(a: string | null | undefined): Access | "" {
+  return a === "ro" || a === "rw" || a === "modify" ? a : "";
 }
 
 async function setAccess(d: SharedDir, access: Access) {
-  if (rowBusy.value || normalizedAccess(d.access) === access) return;
+  if (rowBusy.value) return;
+  // 只有该行当前值合法且与目标相同才跳过；值不认识时点了要发给后端去判
+  const cur = normalizedAccess(d.access);
+  if (cur && cur === access) return;
   rowBusy.value = d.path;
   setRowError(d.path, "");
   try {
@@ -191,7 +168,7 @@ onMounted(load);
               class="whitespace-nowrap shrink-0"
               :color="normalizedAccess(d.access) === a ? 'primary' : 'neutral'"
               :variant="normalizedAccess(d.access) === a ? 'solid' : 'outline'"
-              :disabled="rowBusy === d.path"
+              :disabled="!!rowBusy"
               :label="t(`settings.shared.access.${a}`)"
               @click="setAccess(d, a)"
             />
@@ -202,7 +179,7 @@ onMounted(load);
             color="neutral"
             variant="outline"
             class="shrink-0 whitespace-nowrap"
-            :disabled="rowBusy === d.path"
+            :disabled="!!rowBusy"
             :label="t('settings.shared.remove')"
             @click="removeDir(d)"
           />

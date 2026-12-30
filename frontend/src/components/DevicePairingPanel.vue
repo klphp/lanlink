@@ -13,32 +13,9 @@ import type {
   MyDevice,
 } from "../../bindings/github.com/klphp/lanlink/internal/services/models.js";
 import { useI18n } from "../i18n";
+import { formatError } from "../utils/formatError";
 
-const { t, tErr } = useI18n();
-
-/**
- * 把后端错误转成一句话。
- *
- * 后端约定是 `err.<域>.<名>` 或 `err.<域>.<名>|<detail>`，走 tErr 翻译；
- * 有一类错误会把两个键包在一起（`err.pair.unavailable: err.pair.x`），
- * 这时 tErr 查不到整串会原样显示键名 —— 这里拆出第一个键查词条，
- * 余下的部分当补充说明附在括号里。
- */
-function formatError(e: unknown): string {
-  const raw =
-    typeof e === "string" ? e : ((e as any)?.message ?? String(e ?? ""));
-  const text = tErr(e);
-  if (!text.startsWith("err.")) return text;
-  const m = raw.match(/err\.[A-Za-z0-9_.]+/);
-  if (!m) return text;
-  const key = m[0];
-  const translated = t(key);
-  if (translated === key) return text;
-  const rest = raw
-    .slice(raw.indexOf(key) + key.length)
-    .replace(/^[\s:：]+/, "");
-  return rest ? `${translated}（${rest}）` : translated;
-}
+const { t } = useI18n();
 
 // ── 我的设备（本机） ──
 const myDevice = ref<MyDevice | null>(null);
