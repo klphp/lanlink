@@ -22,6 +22,7 @@ import (
 	"github.com/klphp/lanlink/internal/platform"
 	"github.com/klphp/lanlink/internal/server"
 	"github.com/klphp/lanlink/internal/services"
+	"github.com/klphp/lanlink/internal/settings"
 	"github.com/klphp/lanlink/internal/update"
 	"github.com/klphp/lanlink/internal/window"
 )
@@ -45,6 +46,21 @@ func main() {
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Fatalf("failed to load config: %v", err)
+	}
+
+	// ── 本机设置（JSON 存储）──
+	// 读写全部走 settings.Store：内部加锁、原子写、文件损坏时保留原样。
+	// 这里只构造一次并打一行落盘路径，读取一次确认文件能不能用；
+	// 界面与网络侧的接入留给后续轮次。
+	settingsStore, err := settings.New("")
+	if err != nil {
+		slog.Error("本机设置不可用，本次以默认值运行", "err", err)
+	} else {
+		slog.Info("本机设置", "path", settingsStore.Path())
+		if _, err := settingsStore.Get(); err != nil {
+			// 文件坏了不覆盖用户文件：读不到就带原因告警，用上一次可用值跑。
+			slog.Warn("本机设置读取失败，沿用上一次可用值（文件保持原样）", "err", err)
+		}
 	}
 
 	// ── 内嵌本地 HTTP 服务 ──

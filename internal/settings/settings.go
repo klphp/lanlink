@@ -1,0 +1,530 @@
+// Package settings 本机设置的 JSON 存储。
+//
+// 设置存成一个 JSON 文件，读写全部经由 Store：调用方拿到的永远是拷贝，
+// 不存在「调用方持有结构体指针、绕开锁改字段」的路径。
+//
+// 落盘与可靠性规则（每一条都是踩过坑的）：
+//  1. 路径：os.UserConfigDir()/lanlink/settings.json（目录 0700、文件 0600）。
+//  2. 原子写：同目录写 settings.json.tmp → Sync → Close → Rename 覆盖；
+//     覆盖前先把旧文件拷成 settings.json.bak，写残了还有一份能捡回来。
+//  3. 单写者：Store 自带互斥锁，所有修改走 Set / Patch；Get 返回拷贝。
+//  4. 损坏的 JSON 不重置：解析失败绝不把用户文件覆盖成默认值。保留原文件、
+//     保留上一次可用值（首次启动就读坏时用默认值跑，文件不动），并把带原因
+//     的错误返回给调用方。
+//  5. 外部改动重载：每次 Get 先 stat，mtime 变了就重新解析（手工编辑即时
+//     生效）；重载失败同第 4 条。
+//  6. 值不合法报错并点名字段，不静默回落默认值；只有「文件/键不存在」才用默认值。
+//  7. 文件不存在 = 首次启动：返回默认值、不报错、不写盘，第一次 Set 才创建。
+//  8. 未知字段原样保留：读进来再写回去不能把用户文件写残（以后加字段不丢数据）。
+package settings
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// 取值常量。代码里别再手敲这些字面量。
+const (
+	ConfigModeLocal  = "local"
+	ConfigModeFollow = "follow"
+
+	OpPermissionAllow = "allow"
+	OpPermissionDeny  = "deny"
+
+	FormatPNG  = "png"
+	FormatJPEG = "jpeg"
+)
+
+// 文件名与目录名。
+const (
+	appDir    = "lanlink"
+	fileName  = "settings.json"
+	tmpSuffix = ".tmp"
+	bakSuffix = ".bak"
+	dirPerm   = 0o700
+	filePerm  = 0o600
+)
+
+// Settings 本机设置。JSON 字段一律小写驼峰。
+//
+// 这份结构体只描述「已知字段」；文件里多出来的未知字段由 Store 单独保存，
+// 写回时原样带回去 —— 旧版本读到新版本写的文件，不能把新字段抹掉。
+type Settings struct {
+	// ConfigMode 配置修改权限：local 自主（默认）/ follow 跟随。
+	ConfigMode string `json:"configMode"`
+	// OpPermission 操作权限：allow 允许（默认）/ deny 禁止。总开关。
+	OpPermission string `json:"opPermission"`
+	// ClipboardLimit 剪贴板历史保留条数，正整数。
+	ClipboardLimit int `json:"clipboardLimit"`
+	// DeviceName 设备显示名；留空时运行期用主机名，这里不写死。
+	DeviceName string `json:"deviceName"`
+	// ReceiveDir 接收文件目录，约定 ~/ 开头（存相对写法，不存绝对路径）。
+	ReceiveDir string `json:"receiveDir"`
+	// ScreenshotDir 截屏保存目录，同样 ~/ 开头。
+	ScreenshotDir string `json:"screenshotDir"`
+	// ScreenshotFormat 截屏格式：png（默认）/ jpeg。
+	ScreenshotFormat string `json:"screenshotFormat"`
+	// AutoStart 开机自启动。
+	AutoStart bool `json:"autoStart"`
+}
+
+// Default 默认值。文件或键不存在时用它填充。
+func Default() Settings {
+	return Settings{
+		ConfigMode:       ConfigModeLocal,
+		OpPermission:     OpPermissionAllow,
+		ClipboardLimit:   99,
+		DeviceName:       "",
+		ReceiveDir:       "~/Downloads/LanLink",
+		ScreenshotDir:    "~/Library/Application Support/lanlink/screenshots",
+		ScreenshotFormat: FormatPNG,
+		AutoStart:        false,
+	}
+}
+
+// knownKeys 已知字段表。不在表里的键读进来存 extras、写回去原样带上。
+var knownKeys = map[string]bool{
+	"configMode":       true,
+	"opPermission":     true,
+	"clipboardLimit":   true,
+	"deviceName":       true,
+	"receiveDir":       true,
+	"screenshotDir":    true,
+	"screenshotFormat": true,
+	"autoStart":        true,
+}
+
+// parsed 一次解析的结果：已知字段（缺的填默认值）+ 未知字段原文。
+type parsed struct {
+	settings Settings
+	extras   map[string]json.RawMessage
+}
+
+// parse 解析文件内容。逐字段解析而不是整体 Unmarshal 到结构体：
+// 这样哪个字段类型/取值不对能直接点名，且未知字段的原文能留下来。
+func parse(raw []byte) (parsed, error) {
+	out := parsed{settings: Default(), extras: map[string]json.RawMessage{}}
+
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		// 顶层是数组/字符串/数字：报「顶层应为对象」比报 Go 的类型名更好读。
+		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] != '{' {
+			return out, errors.New("JSON 解析失败：顶层应为 JSON 对象")
+		}
+		return out, fmt.Errorf("JSON 解析失败：%s", describeJSONError(raw, err))
+	}
+	if top == nil {
+		return out, errors.New("JSON 解析失败：顶层应为 JSON 对象")
+	}
+
+	str := func(key string, dst *string) error {
+		v, ok := top[key]
+		if !ok {
+			return nil
+		}
+		if err := json.Unmarshal(v, dst); err != nil {
+			return fmt.Errorf("字段 %s 的值不合法：%v", key, err)
+		}
+		return nil
+	}
+	if err := str("configMode", &out.settings.ConfigMode); err != nil {
+		return out, err
+	}
+	if err := str("opPermission", &out.settings.OpPermission); err != nil {
+		return out, err
+	}
+	if err := str("deviceName", &out.settings.DeviceName); err != nil {
+		return out, err
+	}
+	if err := str("receiveDir", &out.settings.ReceiveDir); err != nil {
+		return out, err
+	}
+	if err := str("screenshotDir", &out.settings.ScreenshotDir); err != nil {
+		return out, err
+	}
+	if err := str("screenshotFormat", &out.settings.ScreenshotFormat); err != nil {
+		return out, err
+	}
+	if v, ok := top["clipboardLimit"]; ok {
+		if err := json.Unmarshal(v, &out.settings.ClipboardLimit); err != nil {
+			return out, fmt.Errorf("字段 clipboardLimit 的值不合法：%v", err)
+		}
+	}
+	if v, ok := top["autoStart"]; ok {
+		if err := json.Unmarshal(v, &out.settings.AutoStart); err != nil {
+			return out, fmt.Errorf("字段 autoStart 的值不合法：%v", err)
+		}
+	}
+
+	// 值不合法一律报错并点名，不静默回落默认值。
+	if err := validate(&out.settings); err != nil {
+		return out, err
+	}
+
+	for k, v := range top {
+		if !knownKeys[k] {
+			out.extras[k] = v
+		}
+	}
+	return out, nil
+}
+
+// describeJSONError 把 json 的语法错误翻成带行号的说明。
+// 用户手工编辑 JSON 改坏了，只报 "invalid character" 找不到地方，
+// 带行号才能直接跳过去看。
+func describeJSONError(raw []byte, err error) string {
+	var se *json.SyntaxError
+	if errors.As(err, &se) {
+		off := int(se.Offset)
+		if off > len(raw) {
+			off = len(raw)
+		}
+		if off < 0 {
+			off = 0
+		}
+		line := 1 + bytes.Count(raw[:off], []byte("\n"))
+		if strings.Contains(se.Error(), "unexpected end") {
+			return fmt.Sprintf("第 %d 行附近 JSON 不完整（文件被截断？）", line)
+		}
+		return fmt.Sprintf("第 %d 行附近语法错误：%v", line, se)
+	}
+	return err.Error()
+}
+
+// validate 校验取值。错误信息必须点名是哪个字段 —— 用户手工改坏了文件，
+// 得让他知道改哪一行。
+func validate(s *Settings) error {
+	switch s.ConfigMode {
+	case ConfigModeLocal, ConfigModeFollow:
+	default:
+		return fmt.Errorf("字段 configMode 的值不合法：%q（只能是 %s 或 %s）",
+			s.ConfigMode, ConfigModeLocal, ConfigModeFollow)
+	}
+	switch s.OpPermission {
+	case OpPermissionAllow, OpPermissionDeny:
+	default:
+		return fmt.Errorf("字段 opPermission 的值不合法：%q（只能是 %s 或 %s）",
+			s.OpPermission, OpPermissionAllow, OpPermissionDeny)
+	}
+	if s.ClipboardLimit <= 0 {
+		return fmt.Errorf("字段 clipboardLimit 的值不合法：%d（必须是正整数）", s.ClipboardLimit)
+	}
+	switch s.ScreenshotFormat {
+	case FormatPNG, FormatJPEG:
+	default:
+		return fmt.Errorf("字段 screenshotFormat 的值不合法：%q（只能是 %s 或 %s）",
+			s.ScreenshotFormat, FormatPNG, FormatJPEG)
+	}
+	if err := checkTildePath("receiveDir", s.ReceiveDir); err != nil {
+		return err
+	}
+	if err := checkTildePath("screenshotDir", s.ScreenshotDir); err != nil {
+		return err
+	}
+	return nil
+}
+
+// checkTildePath 目录字段约定用 ~/ 开头存：文件里不落本机绝对路径
+// （设置文件可能被用户贴出来求助，绝对路径等于顺带暴露本机用户名与目录结构）。
+// 空串表示未设置，允许。
+func checkTildePath(field, v string) error {
+	if v == "" {
+		return nil
+	}
+	if !strings.HasPrefix(v, "~/") {
+		return fmt.Errorf("字段 %s 的值不合法：%q（必须以 ~/ 开头，不存绝对路径）", field, v)
+	}
+	return nil
+}
+
+// encode 序列化：已知字段按当前值写，未知字段原文带回。
+// map 序列化按键排序，两次写同一个值得到字节级相同的文件，diff 干净。
+func encode(s Settings, extras map[string]json.RawMessage) ([]byte, error) {
+	obj := make(map[string]json.RawMessage, len(knownKeys)+len(extras))
+	for k, v := range extras {
+		if !knownKeys[k] {
+			obj[k] = v
+		}
+	}
+	add := func(key string, v any) error {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return fmt.Errorf("序列化字段 %s 失败：%w", key, err)
+		}
+		obj[key] = b
+		return nil
+	}
+	if err := add("configMode", s.ConfigMode); err != nil {
+		return nil, err
+	}
+	if err := add("opPermission", s.OpPermission); err != nil {
+		return nil, err
+	}
+	if err := add("clipboardLimit", s.ClipboardLimit); err != nil {
+		return nil, err
+	}
+	if err := add("deviceName", s.DeviceName); err != nil {
+		return nil, err
+	}
+	if err := add("receiveDir", s.ReceiveDir); err != nil {
+		return nil, err
+	}
+	if err := add("screenshotDir", s.ScreenshotDir); err != nil {
+		return nil, err
+	}
+	if err := add("screenshotFormat", s.ScreenshotFormat); err != nil {
+		return nil, err
+	}
+	if err := add("autoStart", s.AutoStart); err != nil {
+		return nil, err
+	}
+	raw, err := json.MarshalIndent(obj, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("序列化设置失败：%w", err)
+	}
+	return append(raw, '\n'), nil
+}
+
+// Store 设置文件的读写入口。并发安全：所有方法内部加锁。
+type Store struct {
+	mu   sync.Mutex
+	path string
+
+	// 内存中的当前值（上一次成功读到的值，或默认值）。
+	cur    Settings
+	extras map[string]json.RawMessage
+
+	// haveFile 表示 cur 来自磁盘上读到的文件（false 时 cur 是默认值）。
+	haveFile bool
+	modTime  time.Time
+	size     int64
+}
+
+// New 构造 Store。dir 传空时用 os.UserConfigDir()/lanlink。
+//
+// 构造本身不读盘、不创建目录 —— 读取发生在 Get 里，目录在第一次 Set 时创建。
+// 文件不存在是首次启动的正常状态，不是错误。
+func New(dir string) (*Store, error) {
+	if strings.TrimSpace(dir) == "" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			return nil, fmt.Errorf("拿不到用户配置目录：%w", err)
+		}
+		dir = filepath.Join(base, appDir)
+	}
+	return &Store{
+		path:   filepath.Join(dir, fileName),
+		cur:    Default(),
+		extras: map[string]json.RawMessage{},
+	}, nil
+}
+
+// Path 设置文件的完整路径（日志用）。
+func (s *Store) Path() string { return s.path }
+
+// Get 返回当前设置的拷贝。
+//
+// 读之前先 stat 文件：mtime 或大小变了就重新解析，手工编辑立即生效。
+// 解析失败时返回上一次可用的值 + 带原因的错误，绝不覆盖用户的文件。
+// 文件不存在返回默认值，不报错。
+func (s *Store) Get() (Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.refreshLocked(); err != nil {
+		return s.cur, err
+	}
+	return s.cur, nil
+}
+
+// Set 整体写入一份设置（保留文件中已有的未知字段）。
+//
+// 显式 Set 是调用方的主动写入：即使磁盘上当前的文件是坏的也会被覆盖——
+// 但覆盖前旧文件会先拷成 .bak，坏内容还能捡回来。
+func (s *Store) Set(v Settings) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := validate(&v); err != nil {
+		return err
+	}
+	// 先读一遍磁盘：目的只是拿到文件里的未知字段，写回时原样带上。
+	// 读不成功（文件不存在或已损坏）不阻止 Set —— Set 是调用方的主动写入，
+	// 而且写之前旧文件会先存成 .bak。
+	_ = s.refreshLocked()
+	return s.writeLocked(v, cloneExtras(s.extras))
+}
+
+// Patch 在当前值上做局部修改并落盘：锁内完成「读 → 改 → 校验 → 写」。
+// mutate 返回错误则什么都不写；返回值是写入后的新值。
+//
+// 磁盘上的文件损坏时 Patch 不写盘（返回错误）—— 不能在读不懂用户文件的情况下
+// 拿默认值把它覆盖掉。
+func (s *Store) Patch(mutate func(*Settings) error) (Settings, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if mutate == nil {
+		return Settings{}, errors.New("Patch 的修改函数为空")
+	}
+	if err := s.refreshLocked(); err != nil {
+		return s.cur, err
+	}
+	next := s.cur
+	if err := mutate(&next); err != nil {
+		return s.cur, err
+	}
+	if err := validate(&next); err != nil {
+		return s.cur, err
+	}
+	if err := s.writeLocked(next, cloneExtras(s.extras)); err != nil {
+		return s.cur, err
+	}
+	return s.cur, nil
+}
+
+// refreshLocked 检查磁盘文件是否有变化并重载。调用方须持锁。
+func (s *Store) refreshLocked() error {
+	info, err := os.Stat(s.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// 文件不存在：首次启动用默认值；曾经读到过又被删掉也退回默认值。
+			s.cur = Default()
+			s.extras = map[string]json.RawMessage{}
+			s.haveFile = false
+			s.modTime = time.Time{}
+			s.size = 0
+			return nil
+		}
+		return fmt.Errorf("读取 %s 失败：%w", s.path, err)
+	}
+	// mtime 与大小都没变：内存里的值就是文件的值，不用再读。
+	if s.haveFile && info.ModTime().Equal(s.modTime) && info.Size() == s.size {
+		return nil
+	}
+	raw, err := os.ReadFile(s.path)
+	if err != nil {
+		return fmt.Errorf("读取 %s 失败：%w", s.path, err)
+	}
+	p, perr := parse(raw)
+	if perr != nil {
+		// 保留上一次可用值（首次就读坏时是默认值），并记着没读成功 ——
+		// 不更新 modTime，下次 Get 还会再试解析，文件改好了立刻恢复。
+		return fmt.Errorf("%s：%w", s.path, perr)
+	}
+	s.cur = p.settings
+	s.extras = p.extras
+	s.haveFile = true
+	s.modTime = info.ModTime()
+	s.size = info.Size()
+	return nil
+}
+
+// writeLocked 原子写盘并更新内存状态。调用方须持锁。
+func (s *Store) writeLocked(v Settings, extras map[string]json.RawMessage) error {
+	raw, err := encode(v, extras)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), dirPerm); err != nil {
+		return fmt.Errorf("创建配置目录失败：%w", err)
+	}
+	// MkdirAll 对已存在的目录不会改权限：目录若是被别的程序或早期版本按
+	// 0755 建出来的，这里显式收紧到 0700（目录是本应用专用的配置目录）。
+	if err := os.Chmod(filepath.Dir(s.path), dirPerm); err != nil {
+		return fmt.Errorf("配置目录权限收紧失败：%w", err)
+	}
+	// 覆盖前先留一份 .bak：写新文件途中出任何问题，旧内容都还在。
+	if err := s.backupLocked(); err != nil {
+		return err
+	}
+	if err := writeAtomic(s.path, raw); err != nil {
+		return err
+	}
+	s.cur = v
+	s.extras = cloneExtras(extras)
+	if info, err := os.Stat(s.path); err == nil {
+		s.haveFile = true
+		s.modTime = info.ModTime()
+		s.size = info.Size()
+	} else {
+		// 写成功但 stat 不到（不该发生）：标记成还没读过，下次 Get 会重新读盘。
+		s.haveFile = false
+	}
+	return nil
+}
+
+// backupLocked 把当前文件拷成 settings.json.bak。
+// 没有旧文件（首次写入）不算错，也不生成 .bak。
+func (s *Store) backupLocked() error {
+	old, err := os.ReadFile(s.path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("读取旧设置失败（未备份，未写入）：%w", err)
+	}
+	bak := s.path + bakSuffix
+	if err := os.WriteFile(bak, old, filePerm); err != nil {
+		return fmt.Errorf("写备份文件失败（未写入）：%w", err)
+	}
+	// 已存在的 .bak 可能是更宽松的权限，显式收紧一次。
+	if err := os.Chmod(bak, filePerm); err != nil {
+		return fmt.Errorf("备份文件权限收紧失败（未写入）：%w", err)
+	}
+	return nil
+}
+
+// writeAtomic 同目录写 tmp → fsync → close → chmod → rename。
+// rename 在同一文件系统内是原子的：进程被杀也不会留下半截 JSON。
+// 任何一步失败都删掉 tmp，不留残留。
+func writeAtomic(path string, raw []byte) error {
+	tmp := path + tmpSuffix
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, filePerm)
+	if err != nil {
+		return fmt.Errorf("创建临时文件失败：%w", err)
+	}
+	fail := func(step string, cause error) error {
+		f.Close()
+		os.Remove(tmp)
+		return fmt.Errorf("%s失败：%w", step, cause)
+	}
+	if _, err := f.Write(raw); err != nil {
+		return fail("写临时文件", err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail("临时文件落盘", err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("关闭临时文件失败：%w", err)
+	}
+	// 新建的文件本来就是我们给的 0600，但内部保留了显式收紧，防止中途被换掉。
+	if err := os.Chmod(tmp, filePerm); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("临时文件权限设置失败：%w", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return fmt.Errorf("替换设置文件失败：%w", err)
+	}
+	// 目录 fsync 把 rename 本身落盘。个别文件系统不支持对目录 fsync，
+	// 失败不影响已经成功的 rename，所以这里不当作错误。
+	if d, err := os.Open(filepath.Dir(path)); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
+}
+
+func cloneExtras(in map[string]json.RawMessage) map[string]json.RawMessage {
+	out := make(map[string]json.RawMessage, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
