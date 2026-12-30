@@ -4,7 +4,10 @@
 //
 //	go run ./tools/gentrayicons
 //
-// 输出到 internal/tray/icons/。图标是纯黑 + alpha，macOS 直接当模板图用。
+// 输出两套：
+//
+//	internal/tray/icons/*.png      纯黑 + alpha，macOS 模板图（系统会反相）
+//	internal/tray/icons/win/*.png  白色主体 + 1px 深色描边，Windows 普通图标（深/浅任务栏都能辨认）
 //
 // 四态（对应原型 ⑤ 托盘图标）：
 //
@@ -35,10 +38,6 @@ func main() {
 	if len(os.Args) > 1 {
 		outDir = os.Args[1]
 	}
-	if err := os.MkdirAll(outDir, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "建目录失败 %s: %v\n", outDir, err)
-		os.Exit(1)
-	}
 
 	states := []state{
 		{"idle", drawIdle},
@@ -47,26 +46,78 @@ func main() {
 		{"captured", drawCaptured},
 	}
 
-	for _, st := range states {
-		img := image.NewNRGBA(image.Rect(0, 0, size, size))
-		st.draw(img)
-		path := filepath.Join(outDir, st.name+".png")
-		f, err := os.Create(path)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "创建 %s 失败: %v\n", path, err)
+	writeSet := func(dir string, render func(state) *image.NRGBA) {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "建目录失败 %s: %v\n", dir, err)
 			os.Exit(1)
 		}
-		if err := png.Encode(f, img); err != nil {
-			f.Close()
-			fmt.Fprintf(os.Stderr, "编码 %s 失败: %v\n", path, err)
-			os.Exit(1)
+		for _, st := range states {
+			img := render(st)
+			path := filepath.Join(dir, st.name+".png")
+			f, err := os.Create(path)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "创建 %s 失败: %v\n", path, err)
+				os.Exit(1)
+			}
+			if err := png.Encode(f, img); err != nil {
+				f.Close()
+				fmt.Fprintf(os.Stderr, "编码 %s 失败: %v\n", path, err)
+				os.Exit(1)
+			}
+			if err := f.Close(); err != nil {
+				fmt.Fprintf(os.Stderr, "关闭 %s 失败: %v\n", path, err)
+				os.Exit(1)
+			}
+			fmt.Printf("写入 %s\n", path)
 		}
-		if err := f.Close(); err != nil {
-			fmt.Fprintf(os.Stderr, "关闭 %s 失败: %v\n", path, err)
-			os.Exit(1)
-		}
-		fmt.Printf("写入 %s\n", path)
 	}
+
+	// macOS 模板图：纯黑 + 透明底
+	writeSet(outDir, func(st state) *image.NRGBA {
+		img := image.NewNRGBA(image.Rect(0, 0, size, size))
+		ink = color.NRGBA{0, 0, 0, 255}
+		st.draw(img)
+		return img
+	})
+
+	// Windows 普通图标：白色主体 + 深色描边（1px 八邻域膨胀），深/浅任务栏都看得清
+	writeSet(filepath.Join(outDir, "win"), func(st state) *image.NRGBA {
+		mask := image.NewNRGBA(image.Rect(0, 0, size, size))
+		ink = color.NRGBA{0, 0, 0, 255}
+		st.draw(mask)
+		out := image.NewNRGBA(image.Rect(0, 0, size, size))
+		at := func(x, y int) bool {
+			if x < 0 || y < 0 || x >= size || y >= size {
+				return false
+			}
+			return mask.NRGBAAt(x, y).A > 0
+		}
+		for y := 0; y < size; y++ {
+			for x := 0; x < size; x++ {
+				switch {
+				case at(x, y):
+					out.SetNRGBA(x, y, color.NRGBA{255, 255, 255, 255})
+				default:
+					edge := false
+					for dy := -1; dy <= 1 && !edge; dy++ {
+						for dx := -1; dx <= 1; dx++ {
+							if dx == 0 && dy == 0 {
+								continue
+							}
+							if at(x+dx, y+dy) {
+								edge = true
+								break
+							}
+						}
+					}
+					if edge {
+						out.SetNRGBA(x, y, color.NRGBA{32, 32, 32, 255})
+					}
+				}
+			}
+		}
+		return out
+	})
 }
 
 var ink = color.NRGBA{0, 0, 0, 255}
