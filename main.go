@@ -113,6 +113,20 @@ func main() {
 		traySetState  func(tray.State) error
 		trayRefreshFn func()
 	)
+	// ── 共享目录表（本机读写，唯一写入方）──
+	//
+	// 构造放在配对通道之外：配对端口被占只会让「配对」相关能力降级，
+	// 不能让共享目录表跟着变 nil —— 那样 ListSharedDirs 会回 err.shared.unavailable。
+	// 目录表存 os.UserConfigDir()/lanlink/shared.json（0600、原子写），
+	// 每台只在本机增删自己要共享的目录，权限 ro / rw / modify 由本机设定。
+	// 远端请求按本机「操作权限」自动应答：禁止时回带设备名的拒绝原因。
+	if sharedStore, shErr := shared.New(""); shErr != nil {
+		slog.Warn("共享目录表不可用（文件保持原样，不覆盖）", "err", shErr)
+	} else {
+		svcSharedStore = sharedStore
+		slog.Info("共享目录已就绪", "path", sharedStore.Path())
+	}
+
 	if deviceID, err := discovery.LoadOrCreateDeviceID(""); err != nil {
 		slog.Warn("设备 ID 不可用，局域网发现未启动（其余功能不受影响）", "err", err)
 	} else {
@@ -247,16 +261,10 @@ func main() {
 			})
 			slog.Info("发送文件接收端已就绪", "op", transfer.OpSend)
 
-			// ── 共享目录（share.list / share.read / share.write / share.delete）──
-			//
-			// 目录表存 os.UserConfigDir()/lanlink/shared.json（0600、原子写），
-			// 每台只在本机增删自己要共享的目录，权限 ro / rw / modify 由本机设定。
-			// 远端请求按本机「操作权限」自动应答：禁止时回带设备名的拒绝原因。
-			if sharedStore, shErr := shared.New(""); shErr != nil {
-				slog.Warn("共享目录表不可用（文件保持原样，不覆盖）", "err", shErr)
-			} else {
-				svcSharedStore = sharedStore
-				shared.NewService(sharedStore, shared.ServiceOptions{
+			// 共享目录表已在配对分支之外无条件构造（svcSharedStore）；
+			// 这里只把它接到可信通道上，配对通道没起来时本机读写照常可用。
+			if svcSharedStore != nil {
+				shared.NewService(svcSharedStore, shared.ServiceOptions{
 					OpPerm: func() string {
 						if settingsStore != nil {
 							if cur, gerr := settingsStore.Get(); gerr == nil {
@@ -268,7 +276,6 @@ func main() {
 					Name:   func() string { return devName },
 					Logger: slog.Default(),
 				}).Register(pserver)
-				slog.Info("共享目录已就绪", "path", sharedStore.Path())
 			}
 
 			// ── 跨机截屏（可信通道 screen.displays / screen.capture）──
@@ -530,37 +537,49 @@ func main() {
 	// 关掉之后第二个实例会真的起来，这时内嵌服务就必须用「系统分配端口」
 	// 否则监听失败 —— 见下面的 warnFixedPort。
 	if cfg.App.SingleInstanceOrDefault() {
-		opts.SingleInstance = &application.SingleInstanceOptions{
-			UniqueID: instanceID(cfg),
-			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
-				// 第二个实例已经把参数递过来并自行退出了，这里只负责把第一实例
-				// 的窗口拉到前面。不写这段的话，用户双击图标毫无反应，会以为程序坏了。
-				slog.Info("检测到第二个实例，激活主窗口", "args", data.Args, "workdir", data.WorkingDir)
-				activate := func() bool {
-					m := wmRef.Load()
-					if m == nil {
-						return false // 还在启动中，交给轮询
-					}
-					if name, ok := cfg.MainWindowName(); ok {
-						// Open 对已存在的窗口是 Focus + Restore，不会重复创建
-						if err := m.Open(name); err != nil {
-							slog.Warn("激活主窗口失败", "name", name, "err", err)
+		if runtime.GOOS == "windows" {
+			// Windows 上不用 Wails v3.1.0 自带的单实例锁：它建了命名互斥量却把
+			// handle 丢掉，重复创建又不报错，第二个实例不会走「已运行」分支，
+			// 两个进程并存互抢配对端口 47531。这里自己用 CreateMutexEx 判活。
+			release, already := acquireSingleInstance(instanceID(cfg))
+			if already {
+				slog.Info("已有实例在运行，本实例退出", "instance", instanceID(cfg))
+				return
+			}
+			defer release()
+		} else {
+			opts.SingleInstance = &application.SingleInstanceOptions{
+				UniqueID: instanceID(cfg),
+				OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
+					// 第二个实例已经把参数递过来并自行退出了，这里只负责把第一实例
+					// 的窗口拉到前面。不写这段的话，用户双击图标毫无反应，会以为程序坏了。
+					slog.Info("检测到第二个实例，激活主窗口", "args", data.Args, "workdir", data.WorkingDir)
+					activate := func() bool {
+						m := wmRef.Load()
+						if m == nil {
+							return false // 还在启动中，交给轮询
 						}
-					}
-					return true
-				}
-				if !activate() {
-					go func() {
-						for i := 0; i < 30; i++ { // 最多等 3 秒
-							time.Sleep(100 * time.Millisecond)
-							if activate() {
-								return
+						if name, ok := cfg.MainWindowName(); ok {
+							// Open 对已存在的窗口是 Focus + Restore，不会重复创建
+							if err := m.Open(name); err != nil {
+								slog.Warn("激活主窗口失败", "name", name, "err", err)
 							}
 						}
-						slog.Warn("主窗口迟迟未就绪，放弃激活")
-					}()
-				}
-			},
+						return true
+					}
+					if !activate() {
+						go func() {
+							for i := 0; i < 30; i++ { // 最多等 3 秒
+								time.Sleep(100 * time.Millisecond)
+								if activate() {
+									return
+								}
+							}
+							slog.Warn("主窗口迟迟未就绪，放弃激活")
+						}()
+					}
+				},
+			}
 		}
 	} else {
 		slog.Info("已关闭禁止多开（app.singleInstance=false）")
