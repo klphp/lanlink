@@ -18,6 +18,7 @@ import (
 
 	"github.com/klphp/lanlink/internal/ai"
 	"github.com/klphp/lanlink/internal/api"
+	"github.com/klphp/lanlink/internal/clipboard"
 	"github.com/klphp/lanlink/internal/config"
 	"github.com/klphp/lanlink/internal/discovery"
 	"github.com/klphp/lanlink/internal/pair"
@@ -112,6 +113,38 @@ func main() {
 			slog.Warn("配对通道启动失败（端口可能被占用）", "err", serr)
 		} else {
 			defer pserver.Close()
+
+			// ── 剪贴板历史（后端层，本轮不接界面）──
+			//
+			// 历史存 os.UserConfigDir()/lanlink/clipboard.json（0600、原子写），
+			// 上限取本机设置里的 clipboardLimit（默认 99）。已配对设备之间走上面
+			// 这条可信通道推送新增/锁定变化；「操作权限 = 禁止」时拒收远端请求。
+			clipLimit := settings.Default().ClipboardLimit
+			if settingsStore != nil {
+				if s, gerr := settingsStore.Get(); gerr == nil {
+					clipLimit = s.ClipboardLimit
+				}
+			}
+			if clipStore, cerr := clipboard.New("", clipLimit); cerr != nil {
+				slog.Warn("剪贴板历史不可用（文件保持原样，不覆盖）", "err", cerr)
+			} else {
+				slog.Info("剪贴板历史", "path", clipStore.Path(), "limit", clipStore.Limit())
+				syncer := clipboard.NewSyncer(clipStore, ident, pstore, slog.Default())
+				if settingsStore != nil {
+					clipStore.SetOpPermission(func() string {
+						if cur, gerr := settingsStore.Get(); gerr == nil {
+							return cur.OpPermission
+						}
+						return settings.Default().OpPermission
+					})
+				}
+				syncer.Register(pserver)
+				// 本机剪贴板监听：系统剪贴板不可用时只做历史存储，不影响其余功能。
+				w := clipboard.NewWatcher(clipStore, syncer, clipboard.SystemSource{}, slog.Default())
+				w.SetSelfName(func() string { return devName })
+				go w.Run(discCtx)
+			}
+
 			// 发现层广播真实监听端口（TXT 仍带 id/name/ver）。
 			stopAdv, aerr := disc.Advertise(discovery.Advertisement{
 				ID: deviceID, Name: devName, Port: pserver.Port(),

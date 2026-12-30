@@ -15,6 +15,11 @@ import (
 	"time"
 )
 
+// HandlerFunc 通道请求的处理函数：body 是请求里 body 字段的原文（可为空），
+// 返回值序列化进响应的 body 字段。返回 error 时响应为 {ok:false,"error":...}，
+// 错误文本直接带给对方 —— 只放对外可读的原因，不要放本机路径之类的细节。
+type HandlerFunc func(ctx context.Context, body json.RawMessage) (any, error)
+
 // DefaultPort 配对通道的固定监听端口（TCP，所有设备一致，mDNS 的 SRV 记录
 // 也广播这个端口）。下一轮若做端口冲突退避再从这里让出。
 const DefaultPort = 47531
@@ -54,10 +59,11 @@ type Server struct {
 
 	onReject func(string, error)
 
-	mu     sync.Mutex
-	ln     net.Listener
-	actual int
-	closed bool
+	mu       sync.Mutex
+	ln       net.Listener
+	actual   int
+	closed   bool
+	handlers map[string]HandlerFunc
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -91,6 +97,7 @@ func NewServer(ident *Identity, peers *Peers, opts ServerOptions) (*Server, erro
 		port:     port,
 		log:      log,
 		onReject: opts.OnReject,
+		handlers: map[string]HandlerFunc{},
 		ctx:      ctx,
 		cancel:   cancel,
 	}, nil
@@ -120,6 +127,24 @@ func (s *Server) Port() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.actual
+}
+
+// Handle 注册一个通道请求的处理函数。op 为请求里的 op 字段值。
+// 注册表在 Start 之前或运行中都能改（内部加锁），同 op 以最后一次为准。
+func (s *Server) Handle(op string, fn HandlerFunc) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.handlers == nil {
+		s.handlers = map[string]HandlerFunc{}
+	}
+	s.handlers[op] = fn
+}
+
+func (s *Server) handler(op string) (HandlerFunc, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn, ok := s.handlers[op]
+	return fn, ok
 }
 
 // Addr 实际监听地址（端口）。
@@ -210,8 +235,26 @@ func (s *Server) serveConn(raw net.Conn) {
 	case "ping":
 		s.writeResponse(tc, Response{OK: true, ID: s.ident.ID, Name: s.name, Ver: ProtocolVersion})
 	default:
-		s.log.Warn("未知请求", "remote", raw.RemoteAddr().String(), "op", req.Op)
-		s.writeResponse(tc, Response{Error: "unknown op: " + req.Op})
+		fn, ok := s.handler(req.Op)
+		if !ok {
+			s.log.Warn("未知请求", "remote", raw.RemoteAddr().String(), "op", req.Op)
+			s.writeResponse(tc, Response{Error: "unknown op: " + req.Op})
+			return
+		}
+		// 处理函数在连接 goroutine 里跑：单条连接一条请求，慢处理不会阻塞别的连接。
+		out, herr := fn(hctx, req.Body)
+		if herr != nil {
+			s.log.Warn("通道请求处理失败", "op", req.Op, "err", herr)
+			s.writeResponse(tc, Response{Error: herr.Error()})
+			return
+		}
+		body, merr := json.Marshal(out)
+		if merr != nil {
+			s.log.Warn("序列化响应失败", "op", req.Op, "err", merr)
+			s.writeResponse(tc, Response{Error: "marshal response failed"})
+			return
+		}
+		s.writeResponse(tc, Response{OK: true, Body: body})
 	}
 }
 
@@ -238,18 +281,20 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-// Request 一条通道请求。目前只有 ping。
+// Request 一条通道请求。Body 是 op 对应的负载（可为空）。
 type Request struct {
-	Op string `json:"op"`
+	Op   string          `json:"op"`
+	Body json.RawMessage `json:"body,omitempty"`
 }
 
 // Response ping 的响应（一行 JSON）。
 type Response struct {
-	OK    bool   `json:"ok"`
-	ID    string `json:"id,omitempty"`
-	Name  string `json:"name,omitempty"`
-	Ver   string `json:"ver,omitempty"`
-	Error string `json:"error,omitempty"`
+	OK    bool            `json:"ok"`
+	ID    string          `json:"id,omitempty"`
+	Name  string          `json:"name,omitempty"`
+	Ver   string          `json:"ver,omitempty"`
+	Body  json.RawMessage `json:"body,omitempty"`
+	Error string          `json:"error,omitempty"`
 }
 
 // PingResult ping 成功时对方返回的身份信息。
@@ -299,4 +344,46 @@ func Ping(ctx context.Context, addr string, ident *Identity, peer Peer) (PingRes
 		return PingResult{}, fmt.Errorf("对方拒绝请求：%s", resp.Error)
 	}
 	return PingResult{ID: resp.ID, Name: resp.Name, Ver: resp.Ver}, nil
+}
+
+// Call 作为客户端连向 addr（host:port），核对服务端证书公钥与 peer 的配对记录
+// 一致，然后发一条请求并读回响应。返回的 Response.OK 为 false 时 error 非空
+// （对端明确拒绝），此时 Body 无意义。
+//
+// 与 Ping 同一套 TLS 与超时规则；Ping 保留为便捷封装。
+func Call(ctx context.Context, addr string, ident *Identity, peer Peer, req Request) (Response, error) {
+	if ident == nil {
+		return Response{}, errors.New("缺少本机身份")
+	}
+	cfg, err := clientTLSConfig(ident, peer)
+	if err != nil {
+		return Response{}, err
+	}
+	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: ioTimeout}, Config: cfg}
+
+	dctx, cancel := context.WithTimeout(ctx, ioTimeout)
+	defer cancel()
+	conn, err := d.DialContext(dctx, "tcp", addr)
+	if err != nil {
+		return Response{}, fmt.Errorf("连接 %s 失败：%w", addr, err)
+	}
+	defer conn.Close()
+
+	_ = conn.SetDeadline(time.Now().Add(ioTimeout))
+	if _, err := conn.Write(append(mustJSON(req), '\n')); err != nil {
+		return Response{}, fmt.Errorf("发送请求失败：%w", err)
+	}
+
+	line, err := bufio.NewReaderSize(io.LimitReader(conn, maxLineBytes), 4096).ReadBytes('\n')
+	if err != nil {
+		return Response{}, fmt.Errorf("读取响应失败：%w", err)
+	}
+	var resp Response
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return Response{}, fmt.Errorf("响应不是合法 JSON：%w", err)
+	}
+	if !resp.OK {
+		return resp, fmt.Errorf("对方拒绝请求：%s", resp.Error)
+	}
+	return resp, nil
 }
