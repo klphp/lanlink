@@ -25,5 +25,6 @@ export type {
     InputEvent,
     MyDevice,
     SaveSettingsInput,
+    SharedDir,
     TestResult
 } from "./models.js";

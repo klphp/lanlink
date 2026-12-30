@@ -32,6 +32,7 @@ import (
 	"github.com/klphp/lanlink/internal/server"
 	"github.com/klphp/lanlink/internal/services"
 	"github.com/klphp/lanlink/internal/settings"
+	"github.com/klphp/lanlink/internal/shared"
 	"github.com/klphp/lanlink/internal/transfer"
 	"github.com/klphp/lanlink/internal/tray"
 	"github.com/klphp/lanlink/internal/uiapi"
@@ -104,6 +105,8 @@ func main() {
 		svcRemoteCli *remote.Client
 		// 跨机键鼠注入发起方（走可信通道 input.event）。
 		svcInputCli *input.Client
+		// 本机共享目录表（唯一写入方，shared.json）。
+		svcSharedStore *shared.Store
 		// trayHooks 托盘建好后才赋值（截屏期间切「正在被截屏」图标 / 刷新菜单）。
 		traySetState  func(tray.State) error
 		trayRefreshFn func()
@@ -241,6 +244,30 @@ func main() {
 				Logger: slog.Default(),
 			})
 			slog.Info("发送文件接收端已就绪", "op", transfer.OpSend)
+
+			// ── 共享目录（share.list / share.read / share.write / share.delete）──
+			//
+			// 目录表存 os.UserConfigDir()/lanlink/shared.json（0600、原子写），
+			// 每台只在本机增删自己要共享的目录，权限 ro / rw / modify 由本机设定。
+			// 远端请求按本机「操作权限」自动应答：禁止时回带设备名的拒绝原因。
+			if sharedStore, shErr := shared.New(""); shErr != nil {
+				slog.Warn("共享目录表不可用（文件保持原样，不覆盖）", "err", shErr)
+			} else {
+				svcSharedStore = sharedStore
+				shared.NewService(sharedStore, shared.ServiceOptions{
+					OpPerm: func() string {
+						if settingsStore != nil {
+							if cur, gerr := settingsStore.Get(); gerr == nil {
+								return cur.OpPermission
+							}
+						}
+						return settings.Default().OpPermission
+					},
+					Name:   func() string { return devName },
+					Logger: slog.Default(),
+				}).Register(pserver)
+				slog.Info("共享目录已就绪", "path", sharedStore.Path())
+			}
 
 			// ── 跨机截屏（可信通道 screen.displays / screen.capture）──
 			//
@@ -401,6 +428,7 @@ func main() {
 	lanlinkSvc.AttachPairing(svcIdent, svcPairing, svcFallbackNm)
 	lanlinkSvc.AttachScreenshot(svcShot, svcRemoteCli)
 	lanlinkSvc.AttachInput(svcInputCli)
+	lanlinkSvc.AttachShared(svcSharedStore)
 
 	// ── AI ──
 	//

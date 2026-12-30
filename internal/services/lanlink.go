@@ -17,6 +17,7 @@ import (
 	"github.com/klphp/lanlink/internal/remote"
 	"github.com/klphp/lanlink/internal/screenshot"
 	"github.com/klphp/lanlink/internal/settings"
+	"github.com/klphp/lanlink/internal/shared"
 	"github.com/klphp/lanlink/internal/transfer"
 )
 
@@ -44,6 +45,12 @@ var (
 	ErrClipboardLimitFailed = errors.New("err.clipboard.limitFailed")
 	// ErrSendFailed 发送文件失败（具体原因由 transfer 带回）。
 	ErrSendFailed = errors.New("err.transfer.sendFailed")
+	// ErrSharedUnavailable 共享目录存储不可用。
+	ErrSharedUnavailable = errors.New("err.shared.unavailable")
+	// ErrSharedListFailed 读共享目录列表失败。
+	ErrSharedListFailed = errors.New("err.shared.listFailed")
+	// ErrSharedUpdateFailed 增 / 改 / 删共享目录失败（原因里点名路径或字段）。
+	ErrSharedUpdateFailed = errors.New("err.shared.updateFailed")
 )
 
 // Device 界面看的一台设备：发现层的在线状态 + 配对记录的状态合并成一条。
@@ -83,6 +90,9 @@ type LanlinkService struct {
 
 	// inject 跨机键鼠注入发起方（走可信通道 input.event）。
 	inject *input.Client
+
+	// sharedStore 本机共享目录表（唯一写入方）；main 构造后 AttachShared 挂上。
+	sharedStore *shared.Store
 }
 
 // AttachPairing 挂上配对所需的本机身份、配对服务端与回退显示名。
@@ -103,6 +113,69 @@ func (s *LanlinkService) AttachScreenshot(shot *screenshot.Service, rc *remote.C
 	}
 	s.shot = shot
 	s.remote = rc
+}
+
+// AttachShared 挂上本机共享目录表（main 构造后调用）。
+func (s *LanlinkService) AttachShared(st *shared.Store) {
+	if s == nil {
+		return
+	}
+	s.sharedStore = st
+}
+
+// SharedDir 一条共享目录（给界面用）。
+type SharedDir struct {
+	Path   string `json:"path"`
+	Access string `json:"access"`
+}
+
+// ListSharedDirs 列出本机共享目录与权限。
+func (s *LanlinkService) ListSharedDirs() ([]SharedDir, error) {
+	if s == nil || s.sharedStore == nil {
+		return nil, ErrSharedUnavailable
+	}
+	ents, err := s.sharedStore.List()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrSharedListFailed, err)
+	}
+	out := make([]SharedDir, 0, len(ents))
+	for _, e := range ents {
+		out = append(out, SharedDir{Path: e.Path, Access: e.Access})
+	}
+	return out, nil
+}
+
+// AddSharedDir 新增一条共享目录。路径必须 ~/ 开头且是存在的目录，access 取 ro/rw/modify。
+func (s *LanlinkService) AddSharedDir(path string, access string) error {
+	if s == nil || s.sharedStore == nil {
+		return ErrSharedUnavailable
+	}
+	if err := s.sharedStore.Add(path, access); err != nil {
+		return fmt.Errorf("%w: %w", ErrSharedUpdateFailed, err)
+	}
+	return nil
+}
+
+// RemoveSharedDir 删掉一条共享目录（只动本机表，不删磁盘上的目录）。
+func (s *LanlinkService) RemoveSharedDir(path string) error {
+	if s == nil || s.sharedStore == nil {
+		return ErrSharedUnavailable
+	}
+	if err := s.sharedStore.Remove(path); err != nil {
+		return fmt.Errorf("%w: %w", ErrSharedUpdateFailed, err)
+	}
+	return nil
+}
+
+// SetSharedDirAccess 改一条共享目录的对外权限（ro/rw/modify）。
+func (s *LanlinkService) SetSharedDirAccess(path string, access string) error {
+	if s == nil || s.sharedStore == nil {
+		return ErrSharedUnavailable
+	}
+	if err := s.sharedStore.SetAccess(path, access); err != nil {
+		return fmt.Errorf("%w: %w", ErrSharedUpdateFailed, err)
+	}
+	return nil
 }
 
 // Display 对方设备的一块显示器（服务层视图，供界面用）。

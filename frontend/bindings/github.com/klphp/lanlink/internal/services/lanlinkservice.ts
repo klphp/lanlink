@@ -31,10 +31,20 @@ import * as screenshot$0 from "../screenshot/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as settings$0 from "../settings/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as shared$0 from "../shared/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as $models from "./models.js";
+
+/**
+ * AddSharedDir 新增一条共享目录。路径必须 ~/ 开头且是存在的目录，access 取 ro/rw/modify。
+ */
+export function AddSharedDir(path: string, access: string): $CancellablePromise<void> {
+    return $Call.ByID(687687189, path, access);
+}
 
 /**
  * AttachInput 挂上跨机键鼠注入发起方（main 构造后调用）。
@@ -56,6 +66,13 @@ export function AttachPairing(ident: pair$0.Identity | null, pairing: pair$0.Pai
  */
 export function AttachScreenshot(shot: screenshot$0.Service | null, rc: remote$0.Client | null): $CancellablePromise<void> {
     return $Call.ByID(4254065189, shot, rc);
+}
+
+/**
+ * AttachShared 挂上本机共享目录表（main 构造后调用）。
+ */
+export function AttachShared(st: shared$0.Store | null): $CancellablePromise<void> {
+    return $Call.ByID(1831284416, st);
 }
 
 /**
@@ -97,6 +114,13 @@ export function ListDevices(): $CancellablePromise<$models.Device[] | null> {
 }
 
 /**
+ * ListSharedDirs 列出本机共享目录与权限。
+ */
+export function ListSharedDirs(): $CancellablePromise<$models.SharedDir[] | null> {
+    return $Call.ByID(3455635465);
+}
+
+/**
  * MyDevice 返回本机的设备 ID、名称与公钥指纹。
  */
 export function MyDevice(): $CancellablePromise<$models.MyDevice> {
@@ -131,6 +155,13 @@ export function RemoveClipboard(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * RemoveSharedDir 删掉一条共享目录（只动本机表，不删磁盘上的目录）。
+ */
+export function RemoveSharedDir(path: string): $CancellablePromise<void> {
+    return $Call.ByID(1766695032, path);
+}
+
+/**
  * SendFile 把一个或多个本地文件发给已配对设备 deviceID。
  * 
  * 返回的 transferID 是这次发送的传输 id（多个文件用逗号连接）。整个发送
@@ -158,6 +189,13 @@ export function SendInputEvent(deviceID: string, ev: $models.InputEvent): $Cance
  */
 export function SetClipboardLocked(id: string, locked: boolean): $CancellablePromise<void> {
     return $Call.ByID(2717574868, id, locked);
+}
+
+/**
+ * SetSharedDirAccess 改一条共享目录的对外权限（ro/rw/modify）。
+ */
+export function SetSharedDirAccess(path: string, access: string): $CancellablePromise<void> {
+    return $Call.ByID(1812975650, path, access);
 }
 
 /**
