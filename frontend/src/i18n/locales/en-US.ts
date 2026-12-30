@@ -25,7 +25,6 @@ export const enUS: Record<string, string> = {
   "settings.theme.dark": "Dark",
 
   "settings.local.title": "This device",
-  "settings.local.onlyHere": "Can only be changed on this device",
   "settings.local.configMode": "Who can change settings",
   "settings.local.configModeHint": "Whether other devices may change settings here.",
   "settings.local.configMode.local": "Local only",

@@ -34,7 +34,6 @@ export const zhCN: Record<string, string> = {
 
   // ── 设置 · 本机 ──
   "settings.local.title": "本机设置",
-  "settings.local.onlyHere": "只能在本机修改",
   "settings.local.configMode": "配置修改权限",
   "settings.local.configModeHint": "本机是否允许别的设备改这里的设置。",
   "settings.local.configMode.local": "自主",

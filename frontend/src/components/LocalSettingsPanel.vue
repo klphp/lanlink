@@ -112,9 +112,8 @@ onMounted(load);
   <div class="space-y-4">
     <!-- 顶部：只能在本机修改的两项 -->
     <div class="rounded-lg border border-border bg-card p-6">
-      <div class="mb-3 flex flex-wrap items-baseline gap-2">
+      <div class="mb-3">
         <h2 class="text-sm font-semibold">{{ t("settings.local.title") }}</h2>
-        <span class="text-xs text-muted-foreground">{{ t("settings.local.onlyHere") }}</span>
       </div>
 
       <div class="space-y-4">
