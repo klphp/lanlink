@@ -35,8 +35,7 @@ reason naming the sending device.
 
 ## Status
 
-Early: the repository was just bootstrapped from
-[`klphp/template`](https://github.com/klphp/template). Design documents and
+Early stage: the skeleton is in place. Design documents and
 the clickable HTML prototype live in [`design/`](design/):
 
 - [`design/prototype/DESIGN-BRIEF.md`](design/prototype/DESIGN-BRIEF.md) — behaviour rules (single source of truth)

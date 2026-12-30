@@ -29,7 +29,7 @@ PC（macOS + Windows）上的内网协同与远程操作工具，技术栈 Wails
 
 ## 现状
 
-早期阶段：仓库刚从 [`klphp/template`](https://github.com/klphp/template) 起了个骨架。
+早期阶段：骨架已搭好。
 设计文档与可点的 HTML 原型在 [`design/`](design/)：
 
 - [`design/prototype/DESIGN-BRIEF.md`](design/prototype/DESIGN-BRIEF.md)：行为规则（唯一真源）
