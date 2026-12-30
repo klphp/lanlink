@@ -144,6 +144,13 @@ export function McpStatus(): $CancellablePromise<$models.McpStatus> {
 }
 
 /**
+ * McpTools 返回全部已注册 MCP 工具的名字与一句说明（顺序以 mcp.ToolNames 为准）。
+ */
+export function McpTools(): $CancellablePromise<$models.McpTool[] | null> {
+    return $Call.ByID(2967968043);
+}
+
+/**
  * MyDevice 返回本机的设备 ID、名称与公钥指纹。
  */
 export function MyDevice(): $CancellablePromise<$models.MyDevice> {

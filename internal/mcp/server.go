@@ -60,14 +60,14 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolNodeList,
-		Description: "列出已配对设备与本机（ID、名称、在线状态、地址、可用工具）。",
+		Description: toolDescriptions[ToolNodeList],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, _ NodeListIn) (*mcpsdk.CallToolResult, NodeListOut, error) {
 		return nil, svc.NodeList(ctx), nil
 	})
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolExec,
-		Description: "在目标设备上执行一条命令（argv 数组，不经 shell 拼接）。返回 rc、stdout、stderr；输出超 64KB 截断并给出原始字节数。",
+		Description: toolDescriptions[ToolExec],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in ExecIn) (*mcpsdk.CallToolResult, ExecOut, error) {
 		out, err := svc.Exec(ctx, in)
 		return nil, out, err
@@ -75,7 +75,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolFSStat,
-		Description: "查看目标设备上一个路径的大小、是否目录、修改时间与权限位。",
+		Description: toolDescriptions[ToolFSStat],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSStatIn) (*mcpsdk.CallToolResult, FSStatOut, error) {
 		out, err := svc.FSStat(ctx, in)
 		return nil, out, err
@@ -83,7 +83,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolFSRead,
-		Description: "按字节分页读取目标设备上的文本文件（offset/limit），返回内容与文件大小；非 UTF-8 内容按字节读并标 lossy。",
+		Description: toolDescriptions[ToolFSRead],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSReadIn) (*mcpsdk.CallToolResult, FSReadOut, error) {
 		out, err := svc.FSRead(ctx, in)
 		return nil, out, err
@@ -91,7 +91,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolFSGrep,
-		Description: "在目标设备的文件或目录里按正则（RE2）逐行搜索，返回 file:line 与命中行；可用 glob 过滤文件名、max_results 限制条数。",
+		Description: toolDescriptions[ToolFSGrep],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSGrepIn) (*mcpsdk.CallToolResult, FSGrepOut, error) {
 		out, err := svc.FSGrep(ctx, in)
 		return nil, out, err
@@ -99,7 +99,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolLogRead,
-		Description: "读取目标设备的日志文件（path 留空用该设备的日志路径），按 offset/limit 分页。",
+		Description: toolDescriptions[ToolLogRead],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSReadIn) (*mcpsdk.CallToolResult, FSReadOut, error) {
 		out, err := svc.LogRead(ctx, in)
 		return nil, out, err
@@ -109,7 +109,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolFSTail,
-		Description: "读目标设备上文件末尾 N 行（默认 200，上限 500），返回 lines、truncated、size；文件不存在/不可读报出路径。",
+		Description: toolDescriptions[ToolFSTail],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSTailIn) (*mcpsdk.CallToolResult, FSTailOut, error) {
 		out, err := svc.FSTail(ctx, in)
 		return nil, out, err
@@ -117,7 +117,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolFSPut,
-		Description: "把内容原子写到目标设备上的指定路径（同目录临时文件 → fsync → rename，权限 0600）；可给 sha256 校验，不符则不覆盖并报错。",
+		Description: toolDescriptions[ToolFSPut],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSPutIn) (*mcpsdk.CallToolResult, FSPutOut, error) {
 		out, err := svc.FSPut(ctx, in)
 		return nil, out, err
@@ -125,7 +125,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolFSGet,
-		Description: "按字节区间读目标设备上的文件（offset/limit，默认 256KB，单次上限 1MB；跨机单次最多 32KB），返回 base64 数据、sha256、剩余字节数与 eof，可按 offset 续读。",
+		Description: toolDescriptions[ToolFSGet],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FSGetIn) (*mcpsdk.CallToolResult, FSGetOut, error) {
 		out, err := svc.FSGet(ctx, in)
 		return nil, out, err
@@ -133,7 +133,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolExecBG,
-		Description: "在目标设备上后台启动一条命令（argv 数组，不经 shell），立刻返回 job_id；用 job.status / job.log / job.kill 跟踪。",
+		Description: toolDescriptions[ToolExecBG],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in ExecBGIn) (*mcpsdk.CallToolResult, ExecBGOut, error) {
 		out, err := svc.ExecBG(ctx, in)
 		return nil, out, err
@@ -141,7 +141,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolJobStatus,
-		Description: "查后台任务状态（running / done / failed）、退出码、起止时间、输出总字节数与是否截断。",
+		Description: toolDescriptions[ToolJobStatus],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in JobStatusIn) (*mcpsdk.CallToolResult, JobStatusOut, error) {
 		out, err := svc.JobStatus(ctx, in)
 		return nil, out, err
@@ -149,7 +149,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolJobLog,
-		Description: "按 offset/limit 取后台任务的输出中段（stdout+stderr 合并），返回 content、size 与 eof。",
+		Description: toolDescriptions[ToolJobLog],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in JobLogIn) (*mcpsdk.CallToolResult, JobLogOut, error) {
 		out, err := svc.JobLog(ctx, in)
 		return nil, out, err
@@ -157,7 +157,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolJobKill,
-		Description: "终止一个后台任务（job.kill）。",
+		Description: toolDescriptions[ToolJobKill],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in JobKillIn) (*mcpsdk.CallToolResult, JobKillOut, error) {
 		out, err := svc.JobKill(ctx, in)
 		return nil, out, err
@@ -167,7 +167,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolScreenshotList,
-		Description: "列出某台设备的显示器（id、像素宽高、是否主屏、缩放）；node 留空表示本机。对方操作权限为禁止时返回明确拒绝原因。",
+		Description: toolDescriptions[ToolScreenshotList],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in ScreenshotListIn) (*mcpsdk.CallToolResult, ScreenshotListOut, error) {
 		out, err := svc.ScreenshotList(ctx, in)
 		return nil, out, err
@@ -175,7 +175,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolScreenshotCapture,
-		Description: "截取某台设备一块显示器的画面并保存到本机，返回保存路径、字节数与宽高；display 留空表示主屏。缺屏幕录制授权回 err.screenshot.permissionDenied，全黑帧回 err.screenshot.blackFrame。",
+		Description: toolDescriptions[ToolScreenshotCapture],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in ScreenshotCaptureIn) (*mcpsdk.CallToolResult, ScreenshotCaptureOut, error) {
 		out, err := svc.ScreenshotCapture(ctx, in)
 		return nil, out, err
@@ -183,7 +183,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolFileSend,
-		Description: "把本机一个文件发给已配对的目标设备（node 必填），返回传输 id、字节数、对方落盘后的文件名；对方操作权限为禁止时回 err.transfer.permissionDenied。",
+		Description: toolDescriptions[ToolFileSend],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in FileSendIn) (*mcpsdk.CallToolResult, FileSendOut, error) {
 		out, err := svc.FileSend(ctx, in)
 		return nil, out, err
@@ -191,7 +191,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolPermissionStatus,
-		Description: "查本机（只查本机，node 必须留空）的屏幕录制 / 辅助功能授权状态；没有现成接口的项返回 unknown 并写明原因。",
+		Description: toolDescriptions[ToolPermissionStatus],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in PermissionStatusIn) (*mcpsdk.CallToolResult, PermissionStatusOut, error) {
 		out, err := svc.PermissionStatus(ctx, in)
 		return nil, out, err
@@ -201,7 +201,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolDisplayList,
-		Description: "列出某台设备的显示器（id、像素宽高、是否主屏、缩放）；与 screenshot.list 同一份数据，node 留空表示本机。",
+		Description: toolDescriptions[ToolDisplayList],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in DisplayListIn) (*mcpsdk.CallToolResult, ScreenshotListOut, error) {
 		out, err := svc.DisplayList(ctx, in)
 		return nil, out, err
@@ -209,7 +209,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolWindowList,
-		Description: "列出某台设备的顶层窗口（title、app、pid、x/y/宽高、front、windowId），按前后台顺序；缺辅助功能授权回 err.uiapi.permissionDenied。",
+		Description: toolDescriptions[ToolWindowList],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in WindowListIn) (*mcpsdk.CallToolResult, WindowListOut, error) {
 		out, err := svc.WindowList(ctx, in)
 		return nil, out, err
@@ -217,7 +217,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolUITree,
-		Description: "读某台设备上某个应用的辅助功能树，返回缩进文本与 nodes/total/truncated；app 留空表示前台应用，maxDepth 默认 6（上限 12），maxNodes 默认 300（上限 1000）。",
+		Description: toolDescriptions[ToolUITree],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in UITreeIn) (*mcpsdk.CallToolResult, UITreeOut, error) {
 		out, err := svc.UITree(ctx, in)
 		return nil, out, err
@@ -225,7 +225,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolUIFind,
-		Description: "在辅助功能树里找节点：role / title / titleContains 至少给一个，返回 path、role、title、value 与位置；多于 50 条截断并置 truncated。",
+		Description: toolDescriptions[ToolUIFind],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in UIFindIn) (*mcpsdk.CallToolResult, UIFindOut, error) {
 		out, err := svc.UIFind(ctx, in)
 		return nil, out, err
@@ -234,7 +234,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 	// ── 第五批 2 个：键鼠控制 ─────────────────────────────────────
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolInputEvent,
-		Description: "向目标设备注入一条键鼠事件（type：move/moveTo/mouseDown/mouseUp/click/rightClick/scroll/keyDown/keyUp/type）。未获辅助功能授权回 err.input.permissionDenied 加指引，对方操作权限为禁止回带设备名的拒绝。",
+		Description: toolDescriptions[ToolInputEvent],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in InputEventIn) (*mcpsdk.CallToolResult, InputEventOut, error) {
 		out, err := svc.InputEvent(ctx, in)
 		return nil, out, err
@@ -242,7 +242,7 @@ func NewServer(svc *Service) *mcpsdk.Server {
 
 	mcpsdk.AddTool(srv, &mcpsdk.Tool{
 		Name:        ToolInputPermission,
-		Description: "查询目标设备键鼠注入所需的辅助功能授权状态（granted / hint）。未授权时 hint 给出「系统设置 → 隐私与安全性 → 辅助功能」指引。",
+		Description: toolDescriptions[ToolInputPermission],
 	}, func(ctx context.Context, _ *mcpsdk.CallToolRequest, in InputPermissionIn) (*mcpsdk.CallToolResult, InputPermissionOut, error) {
 		out, err := svc.InputPermission(ctx, in)
 		return nil, out, err

@@ -24,6 +24,7 @@ export type {
     Info,
     InputEvent,
     McpStatus,
+    McpTool,
     MyDevice,
     SaveSettingsInput,
     SharedDir,

@@ -169,3 +169,27 @@ func TestUpdateSettingsAutoStartFailureRollsBack(t *testing.T) {
 		t.Errorf("错误文案应含错误码：%v", err)
 	}
 }
+
+func TestMcpToolsList(t *testing.T) {
+	svc := &LanlinkService{}
+	tools := svc.McpTools()
+	if len(tools) != len(mcp.ToolNames) {
+		t.Fatalf("McpTools %d 条，期望 %d", len(tools), len(mcp.ToolNames))
+	}
+	if len(tools) != 23 {
+		t.Fatalf("期望 23 个工具，实际 %d", len(tools))
+	}
+	seen := map[string]bool{}
+	for i, tl := range tools {
+		if tl.Name != mcp.ToolNames[i] {
+			t.Fatalf("第 %d 项顺序不对：%q 应为 %q", i, tl.Name, mcp.ToolNames[i])
+		}
+		if seen[tl.Name] {
+			t.Fatalf("工具名重复：%q", tl.Name)
+		}
+		seen[tl.Name] = true
+		if tl.Description == "" {
+			t.Fatalf("工具 %q 缺描述", tl.Name)
+		}
+	}
+}
