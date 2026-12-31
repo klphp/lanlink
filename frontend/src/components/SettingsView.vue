@@ -5,7 +5,7 @@
  * 刻意保持窄：设置项越多，真正要改的东西越难找。开发辅助信息（本地接口
  * 地址、怎么加 Nuxt UI 组件）不属于用户设置，已经挪走。
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref } from "vue";
 import { Events } from "@wailsio/runtime";
 import { Check, Loader2, Download, AlertCircle, CheckCircle2, Languages } from "@lucide/vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
@@ -143,6 +143,9 @@ async function pullRemoteTarget(): Promise<boolean> {
 }
 
 let offRemoteEvent: (() => void) | undefined;
+let offSharedEvent: (() => void) | undefined;
+/** 「其它设备的共享目录」面板：远程模式下托盘发来共享入口时用它切设备。 */
+const remoteSharedRef = ref<InstanceType<typeof RemoteSharedPanel> | null>(null);
 
 onMounted(async () => {
   // ① URL 查询参数（托盘打开窗口走这条）
@@ -166,10 +169,34 @@ onMounted(async () => {
     const id = typeof d === "string" ? d : (d?.deviceID ?? d?.id ?? "");
     if (typeof id === "string" && id.trim()) enterRemote(id);
   });
+
+  // 托盘「共享目录 ▸ 设备」：远程模式下面板被隐藏/卸载，由这里先退出远程模式
+  // 再把那块面板拉出来；本机模式下面板自己订阅同一事件，这里不重复处理。
+  offSharedEvent = Events.On("lanlink:remote-shared", async (ev: any) => {
+    if (!isRemote.value) return;
+    let id = "";
+    try {
+      const v = await LanlinkService.RemoteSharedTarget();
+      if (typeof v === "string") id = v.trim();
+    } catch (e) {
+      remoteEnterError.value = formatError(e);
+    }
+    if (!id) {
+      const d = ev?.data;
+      id =
+        typeof d === "string" ? d : (d?.deviceID ?? d?.deviceId ?? d?.id ?? "");
+      id = typeof id === "string" ? id.trim() : "";
+    }
+    if (!id) return;
+    exitRemote();
+    await nextTick();
+    remoteSharedRef.value?.openForDevice(id);
+  });
 });
 
 onUnmounted(() => {
   offRemoteEvent?.();
+  offSharedEvent?.();
   if (remotePollTimer !== undefined) {
     clearInterval(remotePollTimer);
     remotePollTimer = undefined;
@@ -360,7 +387,7 @@ async function installUpdate() {
       <SharedDirsPanel />
 
       <!-- ── 其它设备的共享目录 ── -->
-      <RemoteSharedPanel />
+      <RemoteSharedPanel ref="remoteSharedRef" />
 
       <!-- ── MCP 接口 ── -->
       <McpPanel />

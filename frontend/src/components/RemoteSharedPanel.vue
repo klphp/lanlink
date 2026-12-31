@@ -10,7 +10,8 @@
  * 字节口径：Wails 绑定里 Go 的 []byte 走 JSON base64 字符串，所以读回来的
  * 是 base64、写回去的也必须是 base64（不做任何截断）。
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { Events } from "@wailsio/runtime";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { Device } from "../../bindings/github.com/klphp/lanlink/internal/services/models.js";
 import type {
@@ -30,6 +31,8 @@ const devices = ref<Device[]>([]);
 const devicesLoading = ref(true);
 const devicesError = ref("");
 const selectedDevice = ref<Device | null>(null);
+/** 托盘指定、但设备列表还没回来时的待选设备 ID（列表到了补选一次）。 */
+const pendingDeviceId = ref("");
 
 // ── ② 共享目录 ──
 const dirs = ref<Entry[]>([]);
@@ -145,6 +148,13 @@ async function loadDevices() {
     devicesError.value = formatError(e);
   } finally {
     devicesLoading.value = false;
+  }
+  // 托盘先点了设备、设备列表后到：补选一次（只补一次，找不到就放下）
+  const want = pendingDeviceId.value;
+  if (want) {
+    pendingDeviceId.value = "";
+    const hit = devices.value.find((x) => x.id === want && x.paired);
+    if (hit) await pickDevice(hit);
   }
 }
 
@@ -351,7 +361,53 @@ async function removeFile(fe: FileEntry) {
   }
 }
 
-onMounted(loadDevices);
+/** 打开某台设备的共享目录（托盘入口 / SettingsView 调）。 */
+function openForDevice(id: string) {
+  const target = (id ?? "").trim();
+  if (!target) return;
+  const hit = devices.value.find((x) => x.id === target && x.paired);
+  if (hit) {
+    void pickDevice(hit);
+    return;
+  }
+  // 列表还没回来（或这台刚被移除）：记下来，等 loadDevices 完成后补选一次
+  pendingDeviceId.value = target;
+  if (!devicesLoading.value) void loadDevices();
+}
+
+/** 取托盘指定的目标设备（后端读后清空）；取到了就切过去。 */
+async function pullSharedTarget(): Promise<boolean> {
+  try {
+    const id = await LanlinkService.RemoteSharedTarget();
+    if (typeof id === "string" && id.trim()) {
+      openForDevice(id);
+      return true;
+    }
+  } catch (e) {
+    devicesError.value = formatError(e);
+  }
+  return false;
+}
+
+let offSharedEvent: (() => void) | undefined;
+
+onMounted(async () => {
+  await loadDevices();
+  await pullSharedTarget();
+  // 窗口已经开着时托盘再点：事件只是通知，设备 ID 以 RemoteSharedTarget() 取走的为准
+  offSharedEvent = Events.On("lanlink:remote-shared", async (ev: any) => {
+    if (await pullSharedTarget()) return;
+    const d = ev?.data;
+    const id = typeof d === "string" ? d : (d?.deviceID ?? d?.deviceId ?? d?.id ?? "");
+    if (typeof id === "string" && id.trim()) openForDevice(id);
+  });
+});
+
+onUnmounted(() => {
+  offSharedEvent?.();
+});
+
+defineExpose({ openForDevice });
 </script>
 
 <template>
