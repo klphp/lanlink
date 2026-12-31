@@ -267,6 +267,23 @@ func (r *Receiver) onFinish(p payload) (any, error) {
 	s.file = nil
 
 	dir := filepath.Dir(s.tmp)
+	// 内容去重：接收目录里已有同内容文件（同名或 name (k).ext）就删掉临时
+	// 文件、不落盘，直接把已有文件名回给发送方（duplicate=true）。
+	if hash, herr := fileSHA256(s.tmp); herr == nil {
+		if existing, ok := findDuplicate(dir, s.name, s.size, hash); ok {
+			removeQuiet(s.tmp)
+			delete(r.sessions, p.ID)
+			now := r.now()
+			if t, ok := r.transfers[p.ID]; ok {
+				t.Status = StatusDone
+				t.Name = existing
+				t.Bytes = s.received
+				t.FinishedAt = &now
+			}
+			r.log.Info("接收文件：内容重复，已跳过", "id", p.ID, "name", existing, "size", s.size)
+			return reply{ID: p.ID, Phase: PhaseFinish, Name: existing, Bytes: s.received, Duplicate: true}, nil
+		}
+	}
 	final := uniquePath(dir, s.name)
 	if err := r.renameF(s.tmp, final); err != nil {
 		err = fmt.Errorf("落盘改名失败：%w", err)
