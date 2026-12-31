@@ -823,6 +823,10 @@ func main() {
 		// controlError 最近一次「键鼠控制未开始」的原因（空 = 没有失败）；托盘状态行显示它。
 		controlError = ""
 		trayMu       sync.Mutex
+		// trayStopCh / stopTrayRefresh 停掉托盘周期刷新（OnQuit 里调用，声明提前）。
+		trayStopCh      = make(chan struct{})
+		trayStopOnce    sync.Once
+		stopTrayRefresh = func() { trayStopOnce.Do(func() { close(trayStopCh) }) }
 	)
 
 	deviceByName := func(name string) (services.Device, bool) {
@@ -861,34 +865,21 @@ func main() {
 	}
 
 	buildTrayModel := func() tray.Model {
-		online := 0
-		if svcDisc != nil {
-			for _, p := range svcDisc.List() {
-				if p.Online {
-					online++
-				}
-			}
+		// 在线判定与设置页 / MCP 同一口径：直接取 LanlinkService.ListDevices()
+		// （它已合并「发现层在线」与「直连存活探测通过」两条）。以前这里只看
+		// 发现层的 Peer.Online —— mDNS 收不到应答时直连探测明明通了，托盘仍
+		// 显示「在线 0 台」、设备被置灰，与设置页的结论对不上。
+		var devices []services.Device
+		if lanlinkSvc != nil {
+			devices = lanlinkSvc.ListDevices()
 		}
-		onlineByID := map[string]bool{}
-		if svcDisc != nil {
-			for _, p := range svcDisc.List() {
-				if p.Online {
-					onlineByID[p.ID] = true
-				}
-			}
-		}
-		var devs []tray.Device
+		trayMu.Lock()
+		var peersAll []pair.Peer
 		if svcPeers != nil {
-			trayMu.Lock()
-			for _, p := range svcPeers.List() {
-				devs = append(devs, tray.Device{
-					Name:     p.Name,
-					Online:   onlineByID[p.ID],
-					Displays: trayDisplays[p.Name],
-				})
-			}
-			trayMu.Unlock()
+			peersAll = svcPeers.List()
 		}
+		devs, online := trayDeviceState(devices, peersAll, trayDisplays)
+		trayMu.Unlock()
 		// 共享目录：settings 里存的是 ~/ 相对写法，托盘菜单显示并打开时展开成绝对路径。
 		var sharedDirs []string
 		if sds, serr := lanlinkSvc.ListSharedDirs(); serr != nil {
@@ -1114,6 +1105,7 @@ func main() {
 			},
 			OnQuit: func() {
 				slog.Info("托盘退出 LanLink")
+				stopTrayRefresh()
 				app.Quit()
 			},
 		}
@@ -1122,6 +1114,34 @@ func main() {
 	trayApp = tray.New(app, buildTrayModel())
 	traySetState = trayApp.SetState
 	trayRefreshFn = func() { trayApp.Refresh(buildTrayModel()) }
+
+	// 托盘在线状态的周期刷新：直连存活探测的结果不会主动推给托盘（探通只写进
+	// Liveness 的在线表），所以每 5 秒重算一次模型，发现「在线数/某台设备的在线
+	// 态」变了才 Refresh。用指纹比对是为了没事不重建菜单（重建会打断正开着的
+	// 菜单）；退出时 close(trayStopCh) 让这个 goroutine 干净退出，不再碰菜单 API。
+	// 停止入口 trayStopCh / stopTrayRefresh 在外层 var 块声明（OnQuit 里面要用）。
+	defer stopTrayRefresh()
+	go func() {
+		tick := time.NewTicker(trayOnlineRefreshInterval)
+		defer tick.Stop()
+		last := ""
+		for {
+			select {
+			case <-trayStopCh:
+				return
+			case <-tick.C:
+			}
+			m := buildTrayModel()
+			key := trayModelKey(m)
+			if key == last {
+				continue
+			}
+			last = key
+			if trayRefreshFn != nil {
+				trayRefreshFn()
+			}
+		}
+	}()
 
 	// 控制自己中止（连续发送失败 / 采样器报错）：清掉托盘的勾并把原因挂到状态行。
 	// 主动停止（用户点「关闭」）不会走到这里 —— StopControl 已经改了代次。
