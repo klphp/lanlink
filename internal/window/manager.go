@@ -148,6 +148,21 @@ func (m *Manager) Open(name string) error {
 	win := m.app.Window.NewWithOptions(buildOptions(name, def))
 	m.open[name] = win
 
+	// 压全屏的窗口新建后要主动拉到当前 Space 最前。
+	//
+	// 应用是 ActivationPolicyAccessory（无 Dock 图标），从托盘点出来的新建
+	// 窗口在别的应用全屏时不会自己浮上来：NewWithOptions 只建窗，不激活。
+	// 用 Focus 而不是 app.Show：
+	//   · Focus 在 macOS 走 windowFocus —— 先 activateIgnoringOtherApps
+	//     激活应用，再 makeKeyAndOrderFront，一步到位；
+	//   · app.Show 只是把应用从隐藏状态恢复，不针对窗口、也不激活；
+	//   · Show() 更没必要，NewWithOptions 建出来的窗口本来就是显示状态。
+	// 配合 buildOptions 里的 CollectionBehavior（CanJoinAllSpaces），窗口
+	// 才能跨 Space 出现在全屏应用之上。
+	if def.OverFullScreen && !def.NoActivate && win != nil {
+		win.Focus()
+	}
+
 	// 窗口关闭后从表里移除，否则再次 Open 会聚焦一个已销毁的窗口。
 	//
 	// 托盘常驻：关掉窗口只销毁窗口，不退出应用 —— 真退出只有托盘里的
@@ -594,6 +609,30 @@ func buildOptions(name string, def config.Window) application.WebviewWindowOptio
 	// 两者都是全局层级，代价见 config.Window.KeepAboveParent 的注释。
 	if def.Modal && (def.KeepAboveParent == nil || *def.KeepAboveParent) {
 		if runtime.GOOS == "darwin" {
+			opts.Mac.WindowLevel = application.MacWindowLevelFloating
+		} else {
+			opts.AlwaysOnTop = true
+		}
+	}
+
+	// 压到全屏应用之上（config.Window.OverFullScreen）。
+	//
+	// 不配这个字段的窗口完全不走这里，行为保持原样。
+	//
+	// macOS 要做两件事，缺一不可：
+	//   · CollectionBehavior = CanJoinAllSpaces|FullScreenAuxiliary
+	//     Wails 默认 0 等价于 FullScreenPrimary —— 窗口被绑在自己那个 Space，
+	//     别的应用全屏时它根本不在可见的 Space 上，Focus 也没用。
+	//     CanJoinAllSpaces 让它在每个 Space 都出现，FullScreenAuxiliary
+	//     允许它叠在别的全屏窗口上。
+	//   · WindowLevel = floating：在全屏层的窗口之上（normal 层级会被
+	//     全屏应用的内容盖住）。
+	//
+	// Windows 直接用 AlwaysOnTop，没有 Space 概念。
+	if def.OverFullScreen {
+		if runtime.GOOS == "darwin" {
+			opts.Mac.CollectionBehavior = application.MacWindowCollectionBehaviorCanJoinAllSpaces |
+				application.MacWindowCollectionBehaviorFullScreenAuxiliary
 			opts.Mac.WindowLevel = application.MacWindowLevelFloating
 		} else {
 			opts.AlwaysOnTop = true
