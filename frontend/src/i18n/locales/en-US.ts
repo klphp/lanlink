@@ -93,7 +93,7 @@ export const enUS: Record<string, string> = {
   "settings.remote.cancel": "Cancel",
   "settings.remote.previewTitle": "Preview",
   "settings.remote.close": "Close",
-  "settings.remote.tooLarge": "File is too large to preview here; use Download instead. Size:",
+  "settings.remote.tooLarge": "File is over 256 KB, too large to preview here; use Download instead. Size:",
   "settings.remote.notText": "Not a text file, so it can't be previewed; use Download instead.",
   "settings.remote.downloadStarted": "Download started:",
   "settings.remote.uploaded": "Uploaded:",
