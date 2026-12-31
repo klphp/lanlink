@@ -28,6 +28,9 @@ type controlState struct {
 	gen int
 	// sampler 键鼠采样器（nil = 当前平台实现）；测试注入用。
 	sampler input.Sampler
+	// onEnd 采集协程自己退出（连续发送失败 / 采样器报错）时的回调，main 注入用来刷托盘。
+	// 主动 StopControl 不调用它（见 StartControl 里的注释），免得把用户停止报成失败。
+	onEnd func(ControlState)
 }
 
 // StartControl 开始控制 deviceID：采集本机键鼠并发 input.event。
@@ -57,21 +60,20 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 		return fmt.Errorf("%w：%s", input.ErrPermissionDenied, input.PermissionHint)
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+
+	// 一次持锁完成「取旧 cancel + gen++ + 写新 cancel/state」：不留缝隙，
+	// 并发的 StopControl 不会落在两段锁中间被吃掉（旧写法是两段锁）。
 	s.ctl.mu.Lock()
 	prev := s.ctl.cancel
-	s.ctl.cancel = nil
 	s.ctl.gen++
 	gen := s.ctl.gen
+	s.ctl.cancel = cancel
+	s.ctl.state = ControlState{Active: true, DeviceID: id, Mode: string(m)}
 	s.ctl.mu.Unlock()
 	if prev != nil {
 		prev()
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	s.ctl.mu.Lock()
-	s.ctl.cancel = cancel
-	s.ctl.state = ControlState{Active: true, DeviceID: id, Mode: string(m)}
-	s.ctl.mu.Unlock()
 
 	go func() {
 		fails := 0
@@ -90,16 +92,27 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 			return nil
 		})
 		s.ctl.mu.Lock()
+		ended := false
+		var endState ControlState
+		onEnd := s.ctl.onEnd
 		if s.ctl.gen == gen {
 			s.ctl.cancel = nil
 			s.ctl.state.Active = false
 			if runErr != nil {
 				s.ctl.state.LastError = runErr.Error()
 			}
+			// 代次仍是自己 = 不是被 StopControl / 换设备顶掉的，是采集自己退出的。
+			ended = true
+			endState = s.ctl.state
 		}
 		s.ctl.mu.Unlock()
 		if runErr != nil {
 			slog.Warn("键鼠控制已中止", "device", peer.Name, "err", runErr)
+		}
+		// 锁外回调：main 用它清掉托盘上的勾并把 LastError 显示成原因行。
+		// 必须锁外调，回调里会去拿 trayMu，跟自己这把锁不是同一把但仍要避免嵌套。
+		if ended && onEnd != nil {
+			onEnd(endState)
 		}
 	}()
 	slog.Info("键鼠控制已开始", "device", peer.Name, "mode", string(m))
@@ -124,6 +137,20 @@ func (s *LanlinkService) StopControl() {
 	if was {
 		slog.Info("键鼠控制已停止")
 	}
+}
+
+// OnControlEnd 挂上「控制自己中止」的回调（main 用它刷新托盘）。
+//
+// 口径：只有采集协程自己退出（连续发送失败、采样器报错）才回调；
+// 用户点「关闭」或切设备走 StopControl/StartControl，代次已变，不回调 ——
+// 那种情况托盘本来就自己刷了，而且不能把用户主动停止显示成一次失败。
+func (s *LanlinkService) OnControlEnd(fn func(ControlState)) {
+	if s == nil {
+		return
+	}
+	s.ctl.mu.Lock()
+	s.ctl.onEnd = fn
+	s.ctl.mu.Unlock()
 }
 
 // ControlState 当前控制态快照。

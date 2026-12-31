@@ -135,3 +135,81 @@ func TestStartControlByPeerAddr(t *testing.T) {
 	}
 	svc.StopControl()
 }
+
+// movingSampler 光标每被采一次就挪一格：让采集协程真的产出事件（每次 emit 都会
+// 走一遍 inject.Send，从而在注入失败时触发「连续 3 次失败 → 采集协程退出」）。
+type movingSampler struct {
+	n int
+}
+
+func (s *movingSampler) Permission() (bool, error) { return true, nil }
+func (s *movingSampler) Cursor() (int, int) {
+	s.n++
+	return s.n, 0
+}
+func (s *movingSampler) Button(int) bool            { return false }
+func (s *movingSampler) KeyState(int) bool          { return false }
+func (s *movingSampler) KeyName(int) (string, bool) { return "", false }
+
+// 采集协程自己退出（连续 3 次发送失败）必须回调 onEnd：托盘靠它把勾去掉、显示原因。
+// 对端地址取 127.0.0.1:1（不监听），每次 Send 立刻被拒，跑不到 5 秒的拨号超时。
+func TestControlEndCallbackOnCaptureFailure(t *testing.T) {
+	svc, _ := ctlTestService(t)
+	peer := pair.Peer{ID: "dev-abort", Name: "Mac-B", PubKey: testPubKey, Addr: "127.0.0.1:1"}
+	if err := svc.peers.Add(peer); err != nil {
+		t.Fatalf("peers.Add: %v", err)
+	}
+	svc.ctl.sampler = &movingSampler{}
+
+	got := make(chan ControlState, 1)
+	svc.OnControlEnd(func(st ControlState) { got <- st })
+
+	if err := svc.StartControl(peer.ID, "鼠标控制"); err != nil {
+		t.Fatalf("StartControl: %v", err)
+	}
+	select {
+	case st := <-got:
+		if st.Active {
+			t.Fatalf("回调里应已不是活动态：%+v", st)
+		}
+		if st.LastError == "" {
+			t.Fatalf("回调里的 ControlState.LastError 不能为空（托盘原因行靠它）")
+		}
+		if st.DeviceID != peer.ID {
+			t.Fatalf("回调里的 DeviceID = %q，期望 %q", st.DeviceID, peer.ID)
+		}
+	case <-time.After(8 * time.Second):
+		t.Fatal("等不到 onEnd 回调（采集失败退出没通知托盘）")
+	}
+	if st := svc.ControlState(); st.Active {
+		t.Fatalf("退出后控制态应已清掉：%+v", st)
+	}
+}
+
+// 口径：用户主动 StopControl / 换设备不算「控制中止」，不调 onEnd。
+// 托盘那边自己会刷新，走了回调反而会把一次正常停止显示成失败原因。
+func TestStopControlDoesNotCallOnEnd(t *testing.T) {
+	svc, _ := ctlTestService(t)
+	peer := pair.Peer{ID: "dev-stop", Name: "Mac-C", PubKey: testPubKey, Addr: "127.0.0.1:1"}
+	if err := svc.peers.Add(peer); err != nil {
+		t.Fatalf("peers.Add: %v", err)
+	}
+	svc.ctl.sampler = &movingSampler{}
+
+	called := make(chan ControlState, 4)
+	svc.OnControlEnd(func(st ControlState) { called <- st })
+
+	if err := svc.StartControl(peer.ID, "鼠标控制"); err != nil {
+		t.Fatalf("StartControl: %v", err)
+	}
+	svc.StopControl()
+
+	select {
+	case st := <-called:
+		t.Fatalf("主动停止不应回调 onEnd：%+v", st)
+	case <-time.After(400 * time.Millisecond):
+	}
+	if st := svc.ControlState(); st.Active || st.LastError != "" {
+		t.Fatalf("主动停止后状态应干净：%+v", st)
+	}
+}
