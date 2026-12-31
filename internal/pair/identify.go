@@ -188,15 +188,29 @@ func NewVerifier(ident *Identity, peers *Peers, log *slog.Logger) *Verifier {
 	}
 }
 
+// isPaired 该 id 是否已在配对记录里（带公钥锚）。peers 为 nil 时一律否。
+func (v *Verifier) isPaired(id string) bool {
+	if v == nil || v.peers == nil || id == "" {
+		return false
+	}
+	_, ok := v.peers.Get(id)
+	return ok
+}
+
 // Allow 判断一条发现记录能否进设备表。首次见到或缓存过期时启动一次后台校验，
 // 本次返回 false；校验通过后下一轮 mDNS 记录（或 Probe）再进来就放行。
 //
 // 放行的三种情形：
 //  1. 校验通过（identify 的 id / 协议版本 / 公钥对上；已配对 id 还要与
 //     peers.json 里记的公钥一致）；
-//  2. 对方不认 identify（旧版本回 unknown op）：降级为旧行为放行并记 warn；
-//  3. 对方没广播配对端口（PairPort<=0，配对服务没起来）：无从校验，同样按
-//     旧行为放行并标未校验，避免这类设备被整批踢出列表。
+//  2. 未配对的新设备（TOFU）不认 identify（旧版本回 unknown op）：降级为旧
+//     行为放行并记 warn；
+//  3. 未配对的新设备没广播配对端口（PairPort<=0，配对服务没起来）：无从校验，
+//     同样按旧行为放行并标未校验，避免这类设备被整批踢出列表。
+//
+// 已配对的 id 不走降级：降级放行会绕过公钥锚（攻击者主动声明 pport=0 或答
+// unknown op 就能冒充已配对设备顶掉发现表的地址），所以已配对 id 一律丢弃、
+// 不进 ok 表；这类设备（含旧版本）的连接由 peers.json 里保存的地址兜底。
 func (v *Verifier) Allow(id, addr string, port, pairPort int) bool {
 	if v == nil || v.ident == nil {
 		return true
@@ -215,7 +229,15 @@ func (v *Verifier) Allow(id, addr string, port, pairPort int) bool {
 		delete(v.ok, id)
 	}
 	if pairPort <= 0 {
-		// 没有配对端口，没法发起校验：按旧行为放行并标未校验。
+		// 已配对 id 不降级：声明 pport=0 就能绕过公钥锚去冒充已配对设备。
+		// 这类设备（含旧版本）走 peers.json 里保存的地址，不进发现表。
+		if v.isPaired(id) {
+			v.mu.Unlock()
+			v.log.Warn("发现条目已丢弃：已配对设备未广播配对端口（pport=0），无法校验身份",
+				"peerID", id, "addr", addr)
+			return false
+		}
+		// 未配对的新设备：没有配对端口，没法发起校验，按旧行为放行并标未校验。
 		v.ok[id] = verifiedEntry{host: addr, advPort: port, pairPort: pairPort, trustPort: port, at: now, degraded: true}
 		v.mu.Unlock()
 		v.log.Debug("发现条目未广播配对端口，按旧行为放行（未校验身份）", "peerID", id, "addr", addr)
@@ -238,7 +260,17 @@ func (v *Verifier) Allow(id, addr string, port, pairPort int) bool {
 		res, err := Identify(ctx, target, wantID, v.ident)
 		if err != nil {
 			if errors.Is(err, ErrIdentifyUnsupported) {
-				// 旧版本不认 identify：不能把对方永久踢出列表，降级为旧行为放行。
+				// 已配对 id 不降级：答 unknown op 就能绕过公钥锚冒充已配对设备。
+				if v.isPaired(wantID) {
+					v.mu.Lock()
+					delete(v.pending, wantID)
+					v.failed[wantID] = v.now()
+					v.mu.Unlock()
+					v.log.Warn("发现条目已丢弃：已配对设备不支持身份校验，无法核验身份（改走配对记录里的地址）",
+						"peerID", wantID, "addr", target, "err", err)
+					return
+				}
+				// 未配对的新设备是旧版本、不认 identify：不能把它永久踢出列表，降级为旧行为放行。
 				v.mu.Lock()
 				delete(v.pending, wantID)
 				v.ok[wantID] = verifiedEntry{host: host, advPort: advPort, pairPort: pport, trustPort: advPort, at: v.now(), degraded: true}
