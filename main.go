@@ -815,11 +815,10 @@ func main() {
 	// 由用户选。失败一律 slog.Warn 留原因，不静默吞掉、不假成功。
 	var (
 		trayApp      *tray.Tray
-		trayDisplays = map[string][]tray.Display{} // 设备名 → 已取到的显示器列表
-		// controlModes 设备名 → 当前选中的键鼠控制模式（tray.ControlMode* 之一）。
+		trayDisplays = map[string][]tray.Display{} // 设备 ID → 已取到的显示器列表
+		// controlModes 设备 ID → 当前选中的键鼠控制模式（tray.ControlMode* 之一）。
+		// 按 ID 存不按名字：改名后按名字存的勾会脱钩。
 		controlModes = map[string]string{}
-		// controlModeIDs 设备名 → 设备 ID（按 ID 清理勾时反查用，和 controlModes 同写同删）。
-		controlModeIDs = map[string]string{}
 		// controlError 最近一次「键鼠控制未开始」的原因（空 = 没有失败）；托盘状态行显示它。
 		controlError = ""
 		trayMu       sync.Mutex
@@ -829,10 +828,31 @@ func main() {
 		stopTrayRefresh = func() { trayStopOnce.Do(func() { close(trayStopCh) }) }
 	)
 
-	deviceByName := func(name string) (services.Device, bool) {
-		for _, d := range lanlinkSvc.ListDevices() {
-			if d.Name == name {
-				return d, true
+	// deviceByID 托盘回调统一按设备 ID 命中设备（回调传的是 ID，不是名字）。
+	//
+	// 不按名字反查：已配对设备改名后，菜单显示的名字与 ListDevices 里的名字
+	// 可能一时不同步（旧 peers.json + 旧菜单），按名字匹配就查不到，点击变成
+	// 「没反应」、看起来像离线。发现层这次没看到它时，用 peers.json 里的
+	// ID→记录兜底，保证改名/离线也不会找不到。
+	deviceByID := func(id string) (services.Device, bool) {
+		if id == "" {
+			return services.Device{}, false
+		}
+		if lanlinkSvc != nil {
+			for _, d := range lanlinkSvc.ListDevices() {
+				if d.ID == id {
+					if d.Name == "" {
+						if p, ok := svcPeers.Get(id); ok {
+							d.Name = p.Name
+						}
+					}
+					return d, true
+				}
+			}
+		}
+		if svcPeers != nil {
+			if p, ok := svcPeers.Get(id); ok {
+				return services.Device{ID: p.ID, Name: p.Name, Addr: p.Addr, Paired: true}, true
 			}
 		}
 		return services.Device{}, false
@@ -840,19 +860,13 @@ func main() {
 
 	// clearControlByID 按设备 ID 清掉托盘上那台设备的键鼠控制勾（调用方须已持 trayMu）。
 	//
-	// 不按设备名删也不靠 ListDevices 反查：名字只是托盘菜单项的显示键，设备离线后
-	// ListDevices 里可能查不到它，按名字删就会留下一个收不回的勾。所以启动时把
-	// 设备名 → 设备 ID 记在 controlModeIDs 里，清理时按 ID 反查名字。
+	// controlModes 现在就是按设备 ID 存的（不再按名字存一层再反查）：改名后
+	// 菜单显示名变了也不脱钩，设备离线后 ListDevices 查不到它时也照样能清。
 	clearControlByID := func(id string) {
 		if id == "" {
 			return
 		}
-		for name, cid := range controlModeIDs {
-			if cid == id {
-				delete(controlModes, name)
-				delete(controlModeIDs, name)
-			}
-		}
+		delete(controlModes, id)
 	}
 
 	captureNow := func(deviceID, displayID, deviceName string) {
@@ -917,7 +931,7 @@ func main() {
 			ControlError:     ctrlErr,
 			ClipboardEnabled: true,
 			OnSendFiles: func(device string) {
-				dev, ok := deviceByName(device)
+				dev, ok := deviceByID(device)
 				if !ok {
 					slog.Warn("发送文件：设备不在列表里", "device", device)
 					return
@@ -981,7 +995,7 @@ func main() {
 				}
 			},
 			OnControlDevice: func(device string, mode string) {
-				dev, ok := deviceByName(device)
+				dev, ok := deviceByID(device)
 				if !ok {
 					slog.Warn("键鼠控制：设备不在列表里", "device", device)
 					return
@@ -994,7 +1008,7 @@ func main() {
 					controlError = ""
 					trayMu.Unlock()
 					lanlinkSvc.StopControl()
-					slog.Info("键鼠控制已关闭", "device", device)
+					slog.Info("键鼠控制已关闭", "device", dev.Name)
 					if trayRefreshFn != nil {
 						trayRefreshFn()
 					}
@@ -1002,7 +1016,7 @@ func main() {
 				}
 				// 先把控制真正开起来（采集本机键鼠 → input.event），成功才打勾。
 				if err := lanlinkSvc.StartControl(dev.ID, mode); err != nil {
-					slog.Warn("键鼠控制未开始", "device", device, "mode", mode, "err", err)
+					slog.Warn("键鼠控制未开始", "device", dev.Name, "mode", mode, "err", err)
 					trayMu.Lock()
 					controlError = err.Error()
 					clearControlByID(dev.ID)
@@ -1013,8 +1027,7 @@ func main() {
 					return
 				}
 				trayMu.Lock()
-				controlModes[device] = mode
-				controlModeIDs[device] = dev.ID
+				controlModes[dev.ID] = mode
 				controlError = ""
 				trayMu.Unlock()
 				if trayRefreshFn != nil {
@@ -1027,7 +1040,7 @@ func main() {
 				}
 			},
 			OnRemoteSettings: func(device string) {
-				dev, ok := deviceByName(device)
+				dev, ok := deviceByID(device)
 				if !ok {
 					slog.Warn("远程设置：设备不在列表里", "device", device)
 					return
@@ -1040,7 +1053,7 @@ func main() {
 				}
 			},
 			OnOpenRemoteShared: func(device string) {
-				dev, ok := deviceByName(device)
+				dev, ok := deviceByID(device)
 				if !ok {
 					slog.Warn("共享目录：设备不在列表里", "device", device)
 					return
@@ -1058,30 +1071,30 @@ func main() {
 				}
 			},
 			OnCaptureDisplay: func(device, displayID string) {
-				dev, ok := deviceByName(device)
+				dev, ok := deviceByID(device)
 				if !ok {
 					slog.Warn("截取对方屏幕：设备不在列表里", "device", device)
 					return
 				}
-				captureNow(dev.ID, displayID, device)
+				captureNow(dev.ID, displayID, dev.Name)
 			},
 			OnCaptureScreen: func(device string) {
-				dev, ok := deviceByName(device)
+				dev, ok := deviceByID(device)
 				if !ok {
 					slog.Warn("截取对方屏幕：设备不在列表里", "device", device)
 					return
 				}
 				ds, err := lanlinkSvc.RemoteDisplays(dev.ID)
 				if err != nil {
-					slog.Warn("取对方显示器列表失败", "device", device, "err", err)
+					slog.Warn("取对方显示器列表失败", "device", dev.Name, "err", err)
 					return
 				}
 				if len(ds) == 0 {
-					slog.Warn("对方没有可用显示器", "device", device)
+					slog.Warn("对方没有可用显示器", "device", dev.Name)
 					return
 				}
 				if len(ds) == 1 {
-					captureNow(dev.ID, ds[0].ID, device)
+					captureNow(dev.ID, ds[0].ID, dev.Name)
 					return
 				}
 				items := make([]tray.Display, 0, len(ds))
@@ -1097,7 +1110,7 @@ func main() {
 					items = append(items, tray.Display{ID: d.ID, Label: label})
 				}
 				trayMu.Lock()
-				trayDisplays[device] = items
+				trayDisplays[dev.ID] = items
 				trayMu.Unlock()
 				if trayRefreshFn != nil {
 					trayRefreshFn()

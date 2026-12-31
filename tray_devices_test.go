@@ -12,7 +12,7 @@ import (
 // 探测兜底）就算在线，在线数也跟着它走。
 func TestTrayDeviceStateFollowsListDevices(t *testing.T) {
 	displays := map[string][]tray.Display{
-		"DESKTOP": {{ID: "1", Label: "显示器 1"}},
+		"ba0f": {{ID: "1", Label: "显示器 1"}},
 	}
 	peers := []pair.Peer{
 		{ID: "ba0f", Name: "DESKTOP"},
@@ -40,6 +40,42 @@ func TestTrayDeviceStateFollowsListDevices(t *testing.T) {
 	}
 	if devs[1].Name != "MacBook" || devs[1].Online {
 		t.Fatalf("离线设备仍是离线：%+v", devs[1])
+	}
+	if devs[0].ID != "ba0f" || devs[1].ID != "3547" {
+		t.Fatalf("每台设备都要带 ID（托盘回调按 ID 命中）：%+v", devs)
+	}
+}
+
+// 改名联动：对方改名后 ListDevices() 报上新名，托盘（走同一个 trayDeviceState）
+// 显示名必须跟着变，在线数不变，且设备 ID 不变（点它的动作仍能命中）。
+func TestTrayDeviceStateFollowsRename(t *testing.T) {
+	peers := []pair.Peer{{ID: "ba0f", Name: "旧名"}}
+
+	before, onlineBefore := trayDeviceState(
+		[]services.Device{{ID: "ba0f", Name: "旧名", Online: true, Paired: true}}, peers, nil)
+	after, onlineAfter := trayDeviceState(
+		[]services.Device{{ID: "ba0f", Name: "新名", Online: true, Paired: true}}, peers, nil)
+
+	if onlineBefore != 1 || onlineAfter != 1 {
+		t.Fatalf("改名前后在线数应都是 1，得 %d → %d", onlineBefore, onlineAfter)
+	}
+	if before[0].Name != "旧名" || after[0].Name != "新名" {
+		t.Fatalf("托盘显示名应取 ListDevices 的最新名字：改前 %q 改后 %q", before[0].Name, after[0].Name)
+	}
+	if before[0].ID != "ba0f" || after[0].ID != "ba0f" {
+		t.Fatalf("改名后设备 ID 不能变：%q → %q", before[0].ID, after[0].ID)
+	}
+	if before[0].Online != after[0].Online {
+		t.Fatalf("改名不应影响在线态：%+v → %+v", before[0], after[0])
+	}
+}
+
+// 发现层这次没看到这台设备时（ListDevices 里没有它），托盘仍用 peers.json 的
+// 名字兜底（显示与在线判定都按 ID，不依赖名字）。
+func TestTrayDeviceStateFallsBackToPeerName(t *testing.T) {
+	devs, online := trayDeviceState(nil, []pair.Peer{{ID: "ba0f", Name: "旧名"}}, nil)
+	if len(devs) != 1 || devs[0].Name != "旧名" || online != 0 {
+		t.Fatalf("ListDevices 没这台时应退回 peers.json 的名字且离线：online=%d devs=%+v", online, devs)
 	}
 }
 

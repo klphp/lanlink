@@ -100,8 +100,23 @@ func (a *AutoTrust) Consider(ctx context.Context, id, name, host string, pairPor
 	if id == "" || host == "" || id == a.ident.ID {
 		return
 	}
+	// 已配对设备：不重走信任流程，但发现层报上来的名字与 peers.json 里存的
+	// 不一致时要走一次同一条 trust 握手把名字刷新过来（能否刷新由公钥锚决定：
+	// 对端 serveTrust 与本机 Trust 都校验「同一 ID 必须公钥一致」，不一致回
+	// ErrKeyChanged、原记录与名字都不动）。以前这里直接 return，对方改名后
+	// peers.json 还是旧名，托盘菜单显示旧名、ListDevices 显示新名，按名字
+	// 反查设备的动作就点不动了。
+	oldName := ""
 	if a.peers.IsPaired(id) {
-		return
+		p, ok := a.peers.Get(id)
+		if !ok || name == "" || name == p.Name {
+			return
+		}
+		oldName = p.Name
+		if pairPort <= 0 {
+			// 发现层没带配对端口时用 peers.json 里记下的；都没有就不连。
+			pairPort = p.PairPort
+		}
 	}
 	if pairPort <= 0 {
 		// 没有对方的实际配对端口就不连：不拿默认常量去猜（端口现由系统分配）。
@@ -152,6 +167,13 @@ func (a *AutoTrust) Consider(ctx context.Context, id, name, host string, pairPor
 		}
 		if added {
 			a.log.Info("已自动信任 "+peer.Name+" "+peer.ID, "peer", peer.Name, "peerID", peer.ID, "addr", peer.Addr)
+			return
+		}
+		// 已配对设备的名称刷新：公钥锚已在 Trust / 对端 serveTrust 处校验，
+		// 这里只记一句（oldName 在拨号前就已取好）。
+		if oldName != "" && oldName != peer.Name {
+			a.log.Info("已刷新已配对设备名称：旧名为 "+oldName+"，新名为 "+peer.Name,
+				"peer", peer.Name, "oldName", oldName, "peerID", peer.ID, "addr", peer.Addr)
 		}
 	}()
 }
