@@ -8,8 +8,6 @@
 // Model 传进来；「打开设置窗口」「退出」等动作也走注入的回调，包内不取全局单例。
 package tray
 
-import "fmt"
-
 // Item 是菜单里的一项（纯数据）。
 //
 // IsStatus 表示不可点的状态行，IsSeparator 表示分隔线；
@@ -55,34 +53,6 @@ type RemoteSharedEntry struct {
 	Access string
 }
 
-// labelRemoteSharedEmpty 设备在线但没有共享任何目录时，子菜单里那一项不可点的占位。
-const labelRemoteSharedEmpty = "（未共享目录）"
-
-// labelRemoteSharedPending 在线设备还没把目录列表拉回来时，子菜单里那一项不可点的占位。
-const labelRemoteSharedPending = "（正在读取…）"
-
-// remoteSharedAccessLabel 权限档位的中文括注（同界面 settings.shared.access.*）。
-func remoteSharedAccessLabel(access string) string {
-	switch access {
-	case "ro":
-		return "只读"
-	case "rw":
-		return "读写"
-	case "modify":
-		return "全部"
-	default:
-		return access
-	}
-}
-
-// remoteSharedDirLabel 目录项标签：目录路径 + 权限档位括注（如「D:\Files（读写）」）。
-func remoteSharedDirLabel(e RemoteSharedEntry) string {
-	if a := remoteSharedAccessLabel(e.Access); a != "" {
-		return e.Path + "（" + a + "）"
-	}
-	return e.Path
-}
-
 // 键鼠控制的四种模式（菜单文案，单选一组：键盘控制 / 鼠标控制 / 键鼠控制 / 关闭）。
 const (
 	ControlModeKeyboard = "键盘控制"
@@ -93,14 +63,6 @@ const (
 
 // ControlModes 是「键盘鼠标控制」子菜单里的四模式，顺序固定（连续、不带分隔线）。
 var ControlModes = []string{ControlModeKeyboard, ControlModeMouse, ControlModeBoth, ControlModeOff}
-
-// deviceLabel 设备在菜单里的显示名；离线时括注（离线）。回调传设备 ID，不传显示名。
-func deviceLabel(d Device) string {
-	if d.Online {
-		return d.Name
-	}
-	return d.Name + "（离线）"
-}
 
 // Model 是构建菜单所需的全部输入。
 type Model struct {
@@ -146,14 +108,13 @@ type Model struct {
 
 // 菜单文案，按原型托盘菜单逐字照抄。
 const (
-	StatusFormat = "LanLink · 在线 · %d 台设备"
-	// ControlErrorFormat 键鼠控制没起来时，状态行下面那行原因的前缀。
-	ControlErrorFormat = "键盘鼠标控制未开始："
-	LabelControl       = "键盘鼠标控制"
-	LabelCapture       = "屏幕截图"
-	LabelSendFiles     = "发送文件…"
-	// LabelSharedDirs 是己方组的「我的共享目录」；LabelRemoteSharedDirs 是对方组的
-	// 「共享目录」——先列主机列表，选中某台设备再去对方共享目录面板（另开卡接）。
+	// 这些常量的值都是中文默认文案（labels.go 的 defaultLabels），仅供测试与
+	// 调用方比对；菜单渲染一律走 Label(KeyXxx)，跟随界面语言。
+	StatusFormat           = "LanLink · 在线 · %d 台设备"
+	ControlErrorFormat     = "键盘鼠标控制未开始："
+	LabelControl           = "键盘鼠标控制"
+	LabelCapture           = "屏幕截图"
+	LabelSendFiles         = "发送文件…"
 	LabelSharedDirs        = "我的共享目录"
 	LabelRemoteSharedDirs  = "共享目录"
 	LabelOpenScreenshotDir = "打开截图保存目录"
@@ -180,7 +141,7 @@ func BuildMenu(m Model) []Item {
 
 	items := []Item{
 		{
-			Label:    fmt.Sprintf(StatusFormat, m.OnlineCount),
+			Label:    statusLine(m.OnlineCount),
 			Enabled:  false,
 			IsStatus: true,
 		},
@@ -189,7 +150,7 @@ func BuildMenu(m Model) []Item {
 	// 菜单项顺序与原型逐项对齐不受影响。
 	if m.ControlError != "" {
 		items = append(items, Item{
-			Label:    ControlErrorFormat + m.ControlError,
+			Label:    controlErrorLine(m.ControlError),
 			Enabled:  false,
 			IsStatus: true,
 		})
@@ -198,31 +159,31 @@ func BuildMenu(m Model) []Item {
 		Item{IsSeparator: true},
 		// ── 对方组 ──
 		{
-			Label:      LabelControl,
+			Label:      Label(KeyControl),
 			Enabled:    hasDevices,
 			HasSubmenu: true,
 			Children:   controlItems(m.Devices, m.OnControlDevice, m.ControlModes),
 		},
 		{
-			Label:      LabelCapture,
+			Label:      Label(KeyCapture),
 			Enabled:    hasDevices,
 			HasSubmenu: true,
 			Children:   captureItems(m.Devices, m.OnCaptureScreen, m.OnCaptureDisplay),
 		},
 		{
-			Label:      LabelSendFiles,
+			Label:      Label(KeySendFiles),
 			Enabled:    hasDevices,
 			HasSubmenu: true,
 			Children:   deviceItems(m.Devices, m.OnSendFiles),
 		},
 		{
-			Label:      LabelRemoteSharedDirs,
+			Label:      Label(KeySharedDirs),
 			Enabled:    hasDevices,
 			HasSubmenu: true,
 			Children:   remoteSharedItems(m.Devices, m.RemoteShared, m.OnOpenRemoteSharedDir),
 		},
 		{
-			Label:      LabelRemoteSettings,
+			Label:      Label(KeyRemoteSettings),
 			Enabled:    hasDevices,
 			HasSubmenu: true,
 			Children:   remoteSettingsItems(m.Devices, m.OnRemoteSettings),
@@ -230,13 +191,13 @@ func BuildMenu(m Model) []Item {
 		{IsSeparator: true},
 		// ── 己方组 ──
 		{
-			Label:      LabelSharedDirs,
+			Label:      Label(KeyMySharedDirs),
 			Enabled:    hasDirs,
 			HasSubmenu: true,
 			Children:   sharedDirItems(m.SharedDirs, m.OnOpenSharedDir),
 		},
 		{
-			Label:   LabelOpenScreenshotDir,
+			Label:   Label(KeyOpenScreenshotDir),
 			Enabled: m.ScreenshotDir != "" && m.OnOpenScreenshotDir != nil,
 			Action: func() {
 				if m.OnOpenScreenshotDir != nil && m.ScreenshotDir != "" {
@@ -245,18 +206,18 @@ func BuildMenu(m Model) []Item {
 			},
 		},
 		{
-			Label:   LabelViewClipboard,
+			Label:   Label(KeyViewClipboard),
 			Enabled: m.ClipboardEnabled && m.OnViewClipboard != nil,
 			Action:  m.OnViewClipboard,
 		},
 		{
-			Label:   LabelOpenSettings,
+			Label:   Label(KeySettings),
 			Enabled: m.OnOpenSettings != nil,
 			Action:  m.OnOpenSettings,
 		},
 		{IsSeparator: true},
 		{
-			Label:   LabelQuit,
+			Label:   Label(KeyQuit),
 			Enabled: m.OnQuit != nil,
 			Action:  m.OnQuit,
 		},
@@ -312,7 +273,7 @@ func controlItems(devices []Device, cb func(device, mode string), active map[str
 		sub := make([]Item, 0, len(ControlModes))
 		for _, mode := range ControlModes {
 			md := mode
-			it := Item{Label: md, Enabled: true, Radio: true, Checked: cur == md}
+			it := Item{Label: modeLabel(md), Enabled: true, Radio: true, Checked: cur == md}
 			if cb != nil {
 				it.Action = func() { cb(id, md) }
 			}
@@ -383,9 +344,9 @@ func remoteSharedItems(devices []Device, cache map[string][]RemoteSharedEntry, c
 		ents, known := cache[id]
 		sub := make([]Item, 0, len(ents))
 		if !known {
-			sub = append(sub, Item{Label: labelRemoteSharedPending, Enabled: false})
+			sub = append(sub, Item{Label: Label(KeyLoadingShared), Enabled: false})
 		} else if len(ents) == 0 {
-			sub = append(sub, Item{Label: labelRemoteSharedEmpty, Enabled: false})
+			sub = append(sub, Item{Label: Label(KeyNoSharedDirs), Enabled: false})
 		} else {
 			for _, e := range ents {
 				ent := e

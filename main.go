@@ -692,6 +692,16 @@ func main() {
 	// 所以用原子指针 + 轮询兜底，而不是直接闭包捕获 —— 捕获到 nil 就永久失效。
 	var wmRef atomic.Pointer[window.Manager]
 
+	// AppService：除应用信息外还持有「界面语言」状态（locale.json）。语言变了要
+	// 立刻按新语言重建托盘菜单 —— 走现成的 trayRefreshFn，不开常驻 goroutine。
+	appSvc := &services.AppService{Config: cfg, Server: srv}
+	appSvc.OnLocaleChange = func(locale string, labels map[string]string) {
+		tray.SetLabels(labels)
+		if trayRefreshFn != nil {
+			trayRefreshFn()
+		}
+	}
+
 	opts := application.Options{
 		Name:        cfg.App.Name,
 		Description: cfg.App.Identifier,
@@ -700,7 +710,7 @@ func main() {
 			// 全局单例看着省事，但单测没法替换，多实例也没法隔离
 			application.NewService(&services.WindowService{}), // 当前窗口控制
 			application.NewService(&window.ServiceProvider{}), // 多窗口管理
-			application.NewService(&services.AppService{Config: cfg, Server: srv}),
+			application.NewService(appSvc),
 			application.NewService(updateSvc),                                        // 自更新（下面后置绑定 Manager）
 			application.NewService(aiSvc),                                            // AI（下面后置绑定 Manager 与 app）
 			application.NewService(lanlinkSvc),                                       // Lanlink 领域（设置/设备/剪贴板/发送文件）
@@ -1101,6 +1111,11 @@ func main() {
 		}
 	}
 
+	// 启动时先按上次的语言（locale.json / config 默认 / 系统语言）把托盘文案装好，
+	// 再建托盘 —— 托盘常驻、从没开过窗口时也不能退回中文。
+	if st := services.LoadLocaleState(appSvc.LocaleDir); st.Locale != "" {
+		tray.SetLabels(st.Labels)
+	}
 	trayApp = tray.New(app, buildTrayModel())
 	traySetState = trayApp.SetState
 	trayRefreshFn = func() { trayApp.Refresh(buildTrayModel()) }

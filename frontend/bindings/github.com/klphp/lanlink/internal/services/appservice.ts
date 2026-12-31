@@ -15,8 +15,23 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 import * as $models from "./models.js";
 
 /**
+ * CurrentLocale 当前生效语言（托盘等 Go 侧渲染用）。
+ */
+export function CurrentLocale(): $CancellablePromise<string> {
+    return $Call.ByID(2431398839);
+}
+
+/**
  * GetInfo 取应用信息。
  */
 export function GetInfo(): $CancellablePromise<$models.Info> {
     return $Call.ByID(2492495808);
+}
+
+/**
+ * SetLocale 前端切换语言时调用：记下当前语言与托盘译文，落盘并通知托盘重建。
+ * 未知语言（不在 config 的 locales 列表里）直接报错，不静默改状态。
+ */
+export function SetLocale(locale: string, labels: { [_ in string]?: string } | null): $CancellablePromise<void> {
+    return $Call.ByID(2003478218, locale, labels);
 }

@@ -560,14 +560,14 @@ func TestBuildMenuRemoteSharedEmptyAndPending(t *testing.T) {
 	if !empty.HasSubmenu || len(empty.Children) != 1 {
 		t.Fatalf("空列表设备应有一项占位子菜单：%+v", empty)
 	}
-	if empty.Children[0].Label != labelRemoteSharedEmpty || empty.Children[0].Enabled || empty.Children[0].Action != nil {
+	if empty.Children[0].Label != Label(KeyNoSharedDirs) || empty.Children[0].Enabled || empty.Children[0].Action != nil {
 		t.Errorf("空列表占位项应不可点且无动作：%+v", empty.Children[0])
 	}
 	pending := it.Children[1]
 	if !pending.HasSubmenu || len(pending.Children) != 1 {
 		t.Fatalf("未拉到设备应有一项占位子菜单：%+v", pending)
 	}
-	if pending.Children[0].Label != labelRemoteSharedPending || pending.Children[0].Enabled {
+	if pending.Children[0].Label != Label(KeyLoadingShared) || pending.Children[0].Enabled {
 		t.Errorf("未拉到占位项应不可点：%+v", pending.Children[0])
 	}
 	if pending.Children[0].Label == empty.Children[0].Label {

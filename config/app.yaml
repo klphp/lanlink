@@ -96,8 +96,10 @@ update:
 # ─────────────────────────────────────────────────────────────
 i18n:
   enabled: true
-  defaultLocale: zh-CN
-  fallbackLocale: zh-CN
+  # 默认语言留空 = 跟随系统（中文系统 zh-CN，其它 en-US）；显式写了就以配置为准。
+  defaultLocale: ""
+  # 缺词条时回退到英文（对外文案一律英文）。
+  fallbackLocale: en-US
   locales:
     - zh-CN
     - en-US
