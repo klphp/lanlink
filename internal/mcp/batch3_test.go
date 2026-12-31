@@ -288,7 +288,7 @@ func newThirdLoopback(t *testing.T, permB string) *thirdLoopback {
 		Ident:      lb.identA,
 		Log:        quietLog(),
 		Shot:       newTestShot(t, &fakeBackend{ds: []screenshot.Display{{ID: "a1", Width: 100, Height: 80, Primary: true}}, img: fakeImage(), ok: true}, t.TempDir()),
-		ShotRemote: remote.NewClient(lb.identA, nil, quietLog()),
+		ShotRemote: newTestShotRemote(lb.identA, t.TempDir()),
 		Sender:     transfer.NewSender(lb.identA, lb.peersA, transfer.SenderOptions{Logger: quietLog()}),
 	}
 	return &thirdLoopback{svc: svc, peers: lb.peersA, ident: lb.identA, peerB: peerB}
