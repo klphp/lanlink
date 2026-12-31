@@ -20,10 +20,11 @@
  *   ② 下面的 views 里加一个 xxx 组件
  *   ③ 调 WindowService.Open("xxx") 打开
  */
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { Events } from "@wailsio/runtime";
 import { initTheme } from "./composables/useTheme";
 import { initI18n, useI18n } from "./i18n";
+import { formatError } from "./utils/formatError";
 import TitleBar from "./components/TitleBar.vue";
 import AppSidebar from "./components/AppSidebar.vue";
 import SettingsView from "./components/SettingsView.vue";
@@ -107,6 +108,32 @@ const title = computed(() => {
   return appInfo.value?.name ?? t("app.name");
 });
 
+// ── 挂载共享目录失败的提示条 ──
+//
+// Go 侧不内置翻译表，挂载失败只发 i18n 键串（事件 lanlink:mount-error，或
+// 留在服务里等窗口挂载时 TakeMountError 取走）。这里翻成当前语言的句子，
+// 在窗口里显示成一条可忽略的提示条，几秒后自动消失。
+//
+// 用它而不是原生对话框：原生对话框走不到前端 t()，用户只能看到 key 名。
+const mountNotice = ref("");
+let mountNoticeTimer: ReturnType<typeof setTimeout> | undefined;
+let offMountNotice: (() => void) | undefined;
+
+function showMountNotice(raw: unknown) {
+  const text = formatError(typeof raw === "string" ? raw : "");
+  if (!text) return;
+  mountNotice.value = text;
+  if (mountNoticeTimer) clearTimeout(mountNoticeTimer);
+  mountNoticeTimer = setTimeout(() => {
+    mountNotice.value = "";
+  }, 6000);
+}
+
+function dismissMountNotice() {
+  if (mountNoticeTimer) clearTimeout(mountNoticeTimer);
+  mountNotice.value = "";
+}
+
 onMounted(async () => {
   // 主题必须在每个窗口各自初始化一次 —— 子窗口是独立的 WebView，
   // 虽然 localStorage 同源共享，但 .dark 类是挂在各自 document 上的。
@@ -123,6 +150,13 @@ onMounted(async () => {
     /* bindings 未生成 */
   }
 
+  // 窗口销毁时退订释放，避免重复挂载后事件回调越堆越多
+  onUnmounted(() => {
+    offMountNotice?.();
+    offMountNotice = undefined;
+    if (mountNoticeTimer) clearTimeout(mountNoticeTimer);
+  });
+
   // 子窗口：内容渲染完再贴合尺寸
   if (view.value) {
     nextTick(() => fitWindowToContent());
@@ -136,6 +170,22 @@ onMounted(async () => {
     Events.On("lanlink:window:unblocked", () => {
       blocked.value = false;
     });
+  }
+
+  // 挂载共享目录的提示（每个窗口都监听：托盘常驻下用户可能只开着设置窗口）。
+  offMountNotice = Events.On("lanlink:mount-error", (ev: any) => {
+    const d = ev?.data;
+    showMountNotice(typeof d === "string" ? d : (d?.message ?? ""));
+  });
+
+  // 事件可能在窗口还没挂载前就发出（Go 侧先开了窗口再发），所以再主动取一次
+  // 留在服务里的那条待显示提示。
+  try {
+    const { LanlinkService } = await import("../bindings/github.com/klphp/lanlink/internal/services");
+    const pending = await LanlinkService.TakeMountError();
+    if (pending) showMountNotice(pending);
+  } catch {
+    /* bindings 未生成 */
   }
 });
 
@@ -240,6 +290,22 @@ async function openWindow(name: string) {
 
 <template>
   <UApp>
+    <!-- 挂载共享目录失败（或本平台不支持）的提示条：固定在顶部，可点关闭，
+         6 秒后自动消失。Go 侧只发 i18n 键，这里翻成当前语言的句子。 -->
+    <div
+      v-if="mountNotice"
+      class="fixed inset-x-0 top-12 z-[60] mx-auto flex w-fit max-w-[90%] items-start gap-2 rounded-md border border-destructive/40 bg-background px-3 py-2 text-sm shadow-lg"
+      role="alert"
+    >
+      <span class="min-w-0 break-words text-foreground">{{ mountNotice }}</span>
+      <button
+        type="button"
+        class="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+        @click="dismissMountNotice"
+      >
+        {{ t("titlebar.close") }}
+      </button>
+    </div>
     <div class="flex h-full flex-col">
     <!-- 所有窗口都有标题栏：frameless 下这是唯一的拖动和关闭入口 -->
     <!-- 受控端「停止控制」浮窗没有标题栏：无边框小块，只有按钮 -->

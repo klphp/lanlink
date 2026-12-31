@@ -839,6 +839,13 @@ func main() {
 		trayRemoteCache = newTrayRemoteShared()
 	)
 
+	// 挂载共享目录（remote_mount.go）是包级函数，把本机服务和目录缓存挂进去。
+	remoteMountSvc = lanlinkSvc
+	remoteMountCache = trayRemoteCache.snapshot
+	// 挂载失败提示发给界面：窗口一个都没开时先开设置窗口再发，保证用户看得见。
+	remoteMountWins = windowManager.List
+	remoteMountOpen = windowManager.Open
+
 	// deviceByID 托盘回调统一按设备 ID 命中设备（回调传的是 ID，不是名字）。
 	//
 	// 不按名字反查：已配对设备改名后，菜单显示的名字与 ListDevices 里的名字
@@ -1030,12 +1037,9 @@ func main() {
 					slog.Warn("共享目录：设备不在列表里", "device", device)
 					return
 				}
-				// 先记目标（设备 ID + 目录路径）再开窗口：窗口没开时前端 mount 后
-				// 自己来取；窗口已开时前端收到事件来取（同一个值，取一个清一个）。
-				lanlinkSvc.SetRemoteSharedTargetDir(dev.ID, dir)
-				if err := windowManager.Open("settings"); err != nil {
-					slog.Error("托盘打开设置窗口失败", "err", err)
-				}
+				// 改成 WebDAV 挂载到访达：同 (设备, 目录) 已挂载就直接 open，
+				// 不重复挂；Windows 这一版只给一句明确提示。
+				go openRemoteSharedDir(dev, dir)
 			},
 			OnViewClipboard: func() {
 				if err := windowManager.Open("clipboard"); err != nil {
@@ -1091,6 +1095,7 @@ func main() {
 			OnQuit: func() {
 				slog.Info("托盘退出 LanLink")
 				stopTrayRefresh()
+				closeRemoteMounts()
 				app.Quit()
 			},
 		}
@@ -1134,6 +1139,8 @@ func main() {
 					trayRefreshFn()
 				}
 			})
+			// 已挂载的共享目录：设备离线 / 目录被对方移除时卸载并清挂载点。
+			syncRemoteMounts(dvs)
 			key := trayModelKey(m)
 			if key == last {
 				continue
