@@ -134,7 +134,11 @@ func (m *Manager) Open(name string) error {
 
 	// 已经开着：拉到前面，不再新建
 	if existing, ok := m.open[name]; ok {
-		existing.Focus()
+		// 不抢焦点的浮窗（noActivate）再 Open 时也不要 Focus ——
+		// 否则每次事件都会把焦点从用户正在打字的窗口抢走。
+		if !def.NoActivate {
+			existing.Focus()
+		}
 		if existing.IsMinimised() {
 			existing.Restore()
 		}
@@ -163,7 +167,14 @@ func (m *Manager) Open(name string) error {
 	// 视觉上和父窗口毫无关联。子窗口应该长在父窗口上。
 	//
 	// 返回值带着 parent 和偏移，下面模态那块直接用 —— 偏移只有这里算得准。
-	centerParent, centerOffX, centerOffY := m.centerOnParent(win, def)
+	// 角落定位（config 的 position 字段）不走「相对父窗口居中」：
+	// 浮窗要钉在主屏右下角，不该跟着某个窗口跑。坐标已在 buildOptions
+	// 里按主屏工作区算好（applyCorner），再调 centerOnParent 会被覆盖。
+	var centerParent application.Window
+	var centerOffX, centerOffY int
+	if def.Position == "" {
+		centerParent, centerOffX, centerOffY = m.centerOnParent(win, def)
+	}
 
 	// 模态：禁用父窗口的鼠标交互，直到本窗口关闭。
 	//
@@ -588,6 +599,48 @@ func buildOptions(name string, def config.Window) application.WebviewWindowOptio
 			opts.AlwaysOnTop = true
 		}
 	}
+
+	// 不进任务栏 / Dock：Windows 走 WS_EX_TOOLWINDOW（Wails 的
+	// HiddenOnTaskbar 就是这个），macOS 上 Wails 的窗口本来就不单独占
+	// Dock 图标（应用本身是 Accessory），这里只对 Windows 生效。
+	if def.HiddenOnTaskbar && runtime.GOOS != "darwin" {
+		opts.Windows.HiddenOnTaskbar = true
+	}
+
+	// 显示时不抢焦点：Windows 加 WS_EX_NOACTIVATE，macOS 用非激活 NSPanel。
+	//
+	// ★ Windows 上 Wails 的 ExStyle 是「整份替换」而不是「或上去」：
+	// webview_window_windows.go 里先算出 exStyle（CONTROLPARENT / TOPMOST /
+	// TOOLWINDOW），一旦 options.Windows.ExStyle != 0 就用它整个覆盖。
+	// 所以这里把手上的位一起带上，否则置顶和不进任务栏都会丢。
+	if def.NoActivate {
+		if runtime.GOOS == "darwin" {
+			opts.Mac.WindowClass = application.MacWindowClassPanel
+			opts.Mac.PanelPreferences = application.MacPanelPreferences{
+				NonActivating:          true,
+				FloatingPanel:          true,
+				BecomesKeyOnlyIfNeeded: true,
+			}
+		} else {
+			const (
+				wsExTopMost     = 0x00000008
+				wsExToolWindow  = 0x00000080
+				wsExNoActivate  = 0x08000000
+				wsExControlPar  = 0x00010000
+			)
+			ex := wsExControlPar | wsExNoActivate
+			if opts.AlwaysOnTop {
+				ex |= wsExTopMost
+			}
+			if opts.Windows.HiddenOnTaskbar {
+				ex |= wsExToolWindow
+			}
+			opts.Windows.ExStyle = ex
+		}
+	}
+
+	// 角落定位（config.Window.Position）：按主屏工作区算坐标，前端不猜屏幕。
+	applyCorner(&opts, def)
 
 	return opts
 }

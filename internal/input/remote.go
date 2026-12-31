@@ -102,6 +102,12 @@ func (s *Server) handle(ctx context.Context, body json.RawMessage) (any, error) 
 	}
 	applied := 0
 	for i, ev := range req.Events {
+		// 受控态：暂停（用户点了停止控制）时一律拒绝，不静默成功；
+		// 3 秒无新事件算控制结束（浮窗自动隐藏）。
+		if err := s.svc.allowRemote(); err != nil {
+			s.log.Warn("远程控制已被本机停止，拒绝注入", "index", i, "type", ev.Type)
+			return nil, fmt.Errorf("第 %d 条：%w", i, err)
+		}
 		if err := s.svc.Inject(ev); err != nil {
 			s.log.Warn("注入事件失败", "index", i, "type", ev.Type, "err", err)
 			return nil, fmt.Errorf("第 %d 条：%w", i, err)

@@ -29,6 +29,7 @@ import AppSidebar from "./components/AppSidebar.vue";
 import SettingsView from "./components/SettingsView.vue";
 import AboutView from "./components/AboutView.vue";
 import ClipboardHistoryView from "./components/ClipboardHistoryView.vue";
+import ControlStopView from "./components/ControlStopView.vue";
 
 type AppInfo = {
   name: string;
@@ -57,6 +58,11 @@ const { t } = useI18n();
 
 // 子窗口不显示侧边栏 —— 它就是干一件事的小窗口
 const isSubWindow = computed(() => view.value !== "");
+
+// 受控端「停止控制」浮窗：无边框、不抢焦点、尺寸固定，**不显示标题栏**
+// （没有拖动/关闭入口，尺寸也不许前端自己调）。放别处会被当成普通子窗口
+// 去画标题栏、去 fitWindowToContent 调整高度。
+const isControlStop = computed(() => view.value === "control-stop");
 
 // ── 模态子窗口打开时，主窗口内容区显示遮罩 ──
 //
@@ -147,6 +153,8 @@ const TITLEBAR_HEIGHT = 38;
 
 async function fitWindowToContent() {
   if (!isSubWindow.value || !contentRef.value) return;
+  // 受控浮窗尺寸由 config/windows.yaml 固定（220×64），不按内容调高度
+  if (isControlStop.value) return;
 
   // 字体没加载完时行高不准，等它 —— 但必须加超时。
   //
@@ -234,7 +242,9 @@ async function openWindow(name: string) {
   <UApp>
     <div class="flex h-full flex-col">
     <!-- 所有窗口都有标题栏：frameless 下这是唯一的拖动和关闭入口 -->
+    <!-- 受控端「停止控制」浮窗没有标题栏：无边框小块，只有按钮 -->
     <TitleBar
+      v-if="!isControlStop"
       :title="title"
       :version="appInfo?.version ?? '0.1.0'"
       :show-settings="!isSubWindow && (appInfo?.showSettingsButton ?? true)"
@@ -253,6 +263,7 @@ async function openWindow(name: string) {
       <SettingsView v-if="view === 'settings'" :info="appInfo" />
       <AboutView v-else-if="view === 'about'" :info="appInfo" />
       <ClipboardHistoryView v-else-if="view === 'clipboard'" />
+      <ControlStopView v-else-if="view === 'control-stop'" />
       <div v-else class="grid h-full place-items-center text-sm text-muted-foreground">
         未知视图：{{ view }}
       </div>

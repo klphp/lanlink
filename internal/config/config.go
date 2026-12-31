@@ -156,6 +156,15 @@ type Window struct {
 	Resizable   *bool `yaml:"resizable"`
 	Singleton   bool  `yaml:"singleton"`
 	AlwaysOnTop bool  `yaml:"alwaysOnTop"`
+	// Position 按主屏工作区定位到角落（bottom-right / bottom-left / top-right / top-left）。
+	// 空 = 用 Wails 默认位置。坐标由 Go 侧按主屏 work area 算，前端不负责。
+	Position string `yaml:"position"`
+	// Margin 角落定位时离工作区边缘的像素距离，默认 24（避开 Dock / 任务栏）。
+	Margin int `yaml:"margin"`
+	// NoActivate 显示时不抢焦点（Windows WS_EX_NOACTIVATE / macOS 非激活面板）。
+	NoActivate bool `yaml:"noActivate"`
+	// HiddenOnTaskbar 不进任务栏 / Dock。
+	HiddenOnTaskbar bool `yaml:"hiddenOnTaskbar"`
 	Main        bool  `yaml:"main"`
 
 	// KeepAboveParent 让模态子窗口始终压住父窗口。

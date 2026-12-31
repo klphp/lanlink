@@ -199,6 +199,10 @@ export const zhCN: Record<string, string> = {
   "err.mcp.jobNotFound": "找不到这个任务，可能已经结束了。",
   "err.mcp.tooLarge": "内容太大，超出了上限。",
 
+  "controlStop.beingControlled": "正在被远程控制",
+  "controlStop.stopButton": "停止控制",
+  "err.input.stopped": "对方已在本机停止接受远程控制。",
+
   "about.title": "关于",
   "about.version": "版本",
   "about.platform": "平台",

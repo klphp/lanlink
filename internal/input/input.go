@@ -35,6 +35,8 @@ var (
 	ErrInvalidArgument = errors.New("err.input.invalidArgument")
 	// ErrInjectFailed 系统调用注入失败。
 	ErrInjectFailed = errors.New("err.input.injectFailed")
+	// ErrStopped 本机用户点了「停止控制」，暂停接受远程注入。
+	ErrStopped = errors.New("err.input.stopped")
 )
 
 // PermissionHint 辅助功能未授权时的指引（照抄到错误文案里）。
@@ -127,12 +129,15 @@ type Options struct {
 	// Backend 平台实现；nil = 用当前平台的真实实现。
 	Backend Backend
 	Logger  *slog.Logger
+	// Control 受控态机（本机收到远程键鼠事件时用）；nil = 不做暂停/超时判定。
+	Control *Control
 }
 
 // Service 键鼠注入服务。
 type Service struct {
-	be  Backend
-	log *slog.Logger
+	be      Backend
+	log     *slog.Logger
+	control *Control
 }
 
 // New 构造注入服务。
@@ -145,7 +150,15 @@ func New(opts Options) *Service {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{be: be, log: log}
+	return &Service{be: be, log: log, control: opts.Control}
+}
+
+// allowRemote 远程注入前的受控态判定（nil 控制机 = 放行）。
+func (s *Service) allowRemote() error {
+	if s == nil || s.control == nil {
+		return nil
+	}
+	return s.control.Allow()
 }
 
 // Permission 当前是否已获「辅助功能」授权。

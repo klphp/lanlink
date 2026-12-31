@@ -42,6 +42,9 @@ import (
 	"github.com/klphp/lanlink/internal/window"
 )
 
+// controlWindowName 受控端「停止控制」浮窗的窗口名（config/windows.yaml 同名段）。
+const controlWindowName = "control-stop"
+
 func main() {
 	// 升级功能的自检与演练开关。升级必须能"不开窗口、不点界面"验证，
 	// 否则每轮验证都要人守着点，永远做不到流程化。
@@ -112,10 +115,38 @@ func main() {
 		svcInputCli *input.Client
 		// 本机共享目录表（唯一写入方，shared.json）。
 		svcSharedStore *shared.Store
+		// 受控态机（本机收到远程 input.event 时开浮窗、暂停注入）。
+		svcInputControl *input.Control
+		// controlWM 窗口管理器（application.New 之后才建），浮窗开关回调经它。
+		controlWM atomic.Pointer[window.Manager]
 		// trayHooks 托盘建好后才赋值（截屏期间切「正在被截屏」图标 / 刷新菜单）。
 		traySetState  func(tray.State) error
 		trayRefreshFn func()
 	)
+	// ── 受控态机（受控端「停止控制」浮窗）──
+	//
+	// 无条件构造（配对通道没起来也要有）：绑定方法 InputControlState 永远可用。
+	// 开关浮窗的回调走 controlWM（窗口管理器在 application.New 之后才建），
+	// 此刻还是空指针，所以用原子指针晚绑定；wm 为 nil 时只是不显示浮窗。
+	// 浮窗名 control-stop（config/windows.yaml）；关掉后 manager 会从打开表
+	// 删除，下次 Open 重建，不用这里缓存。
+	svcInputControl = input.NewControl(slog.Default(), func(active bool) {
+		wm := controlWM.Load()
+		if wm == nil {
+			return
+		}
+		if active {
+			if err := wm.Open(controlWindowName); err != nil {
+				slog.Warn("打开受控浮窗失败", "window", controlWindowName, "err", err)
+			}
+			return
+		}
+		if err := wm.Close(controlWindowName); err != nil {
+			// 浮窗本来就没开着（用户点停止时 Stop 里已关过）：正常路径，不刷 warn。
+			slog.Debug("受控浮窗已关闭或未打开", "window", controlWindowName, "err", err)
+		}
+	})
+
 	// ── 共享目录表（本机读写，唯一写入方）──
 	//
 	// 构造放在配对通道之外：配对端口被占只会让「配对」相关能力降级，
@@ -369,7 +400,7 @@ func main() {
 			//
 			// 被注入方不弹确认框：按本机「操作权限」自动应答（禁止 → 带原因的拒绝）；
 			// 本机没有辅助功能授权时回 err.input.permissionDenied 加指引。
-			inputSvc := input.New(input.Options{Logger: slog.Default()})
+			inputSvc := input.New(input.Options{Logger: slog.Default(), Control: svcInputControl})
 			inSrv := input.NewServer(input.ServerOptions{
 				Service: inputSvc,
 				Name:    func() string { return devName },
@@ -569,6 +600,7 @@ func main() {
 			application.NewService(updateSvc),  // 自更新（下面后置绑定 Manager）
 			application.NewService(aiSvc),      // AI（下面后置绑定 Manager 与 app）
 			application.NewService(lanlinkSvc), // Lanlink 领域（设置/设备/剪贴板/发送文件）
+			application.NewService(services.NewInputControlService(svcInputControl)), // 受控浮窗（停止控制）
 		},
 		Assets: application.AssetOptions{
 			Handler: application.AssetFileServerFS(assets),
@@ -662,6 +694,11 @@ func main() {
 	// 窗口管理器需要 app 实例，所以放在 New 之后
 	windowManager := window.NewManager(app, cfg.Windows)
 	wmRef.Store(windowManager) // 供单实例回调激活主窗口
+	controlWM.Store(windowManager) // 受控浮窗的开关回调经它
+
+	// 受控态机的 ticker（3 秒无事件关浮窗 / 10 秒自动解除暂停）。
+	// context.Background：跟进程同生命周期，app.Run 退出进程就没了。
+	go svcInputControl.Run(context.Background())
 
 	// Wails 的 Service 在 New 时就注册了，但此时 app 还没建好。
 	// 用一个全局 holder 把 manager 挂上去，第一次调用时绑定。
