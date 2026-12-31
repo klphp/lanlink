@@ -156,6 +156,7 @@ export const zhCN: Record<string, string> = {
   "err.pair.peerKeyMismatch": "对方设备的指纹和记录不一致，配对已中止。",
   "err.pair.unavailable": "配对服务没启动，暂时不能配对。",
   "err.pair.unpairFailed": "解除配对失败，原因见日志。",
+  "err.pair.permissionDenied": "本机操作权限为禁止，这次配对请求被拒绝了。",
   "err.lanlink.deviceNotFound": "找不到这台设备，可能已经离线，刷新一下再试。",
   "err.lanlink.unavailable": "服务还没准备好，稍后再试。",
   "err.clipboard.notFound": "这条记录已经不在了，可能已被删除。",

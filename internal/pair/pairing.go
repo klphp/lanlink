@@ -261,6 +261,13 @@ func (p *Pairing) serveConn(raw net.Conn) {
 		p.serveTrust(tc, raw, pub, req)
 		return
 	}
+	// 本机「操作权限 = 禁止」是总闸：配对码入口虽已从界面移除，这条分发仍在
+	// 监听，同样不许它改本机 peers.json。
+	if p.opPerm != nil && p.opPerm() == "deny" {
+		p.logger.Warn("配对被拒：本机操作权限为禁止", "op", "pair", "peerName", req.Name)
+		p.writeResp(tc, pairingResponse{Code: ErrPairPermissionDenied.Error(), Error: ErrPairPermissionDenied.Error()})
+		return
+	}
 	if err := p.checkCode(req.Code); err != nil {
 		p.logger.Warn("配对码校验失败", "reason", err.Error(), "peerName", req.Name)
 		p.writeResp(tc, pairingResponse{Code: err.Error(), Error: err.Error()})

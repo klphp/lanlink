@@ -1,10 +1,14 @@
 package pair
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
+	"log/slog"
+	"net"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -217,4 +221,51 @@ func TestUnpairedPeerStillRejected(t *testing.T) {
 		t.Logf("未配对握手错误（可接受）：%v", err)
 	}
 	_ = c.peer()
+}
+
+// TestPairDeniedByOpPermission 界面已不再显示配对码，但配对端口上的 op:"pair"
+// 分发仍在监听：本机「操作权限 = 禁止」时必须回 permissionDenied，且不写 peers.json。
+func TestPairDeniedByOpPermission(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	dir := t.TempDir()
+	bID, err := LoadOrCreateIdentity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bPeers, err := OpenPeers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bp := NewPairing(bID, bPeers, PairingOptions{
+		Name: "B", Port: -1, Logger: logger,
+		OpPerm: func() string { return "deny" },
+	})
+	if err := bp.Start(); err != nil {
+		t.Fatalf("pairing start: %v", err)
+	}
+	t.Cleanup(func() { _ = bp.Close() })
+	code, _, err := bp.StartPairing(PairTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(bp.Port()))
+
+	aID, aPeers, _, _ := startPairingFor(t, "A", 50002)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if _, err := PairAt(ctx, bAddr, aID, aPeers, code, "A"); err == nil {
+		t.Fatal("本机操作权限为禁止时配对码入口应当被拒，不能静默成功")
+	} else if !strings.Contains(err.Error(), "err.pair.permissionDenied") {
+		t.Fatalf("拒绝原因应带 err.pair.permissionDenied：%v", err)
+	}
+	if n := len(bPeers.List()); n != 0 {
+		t.Fatalf("deny 时本机 peers 不该被写入：%d 条 %v", n, bPeers.List())
+	}
+	if n := len(aPeers.List()); n != 0 {
+		t.Fatalf("被拒时发起方也不该写记录：%d 条 %v", n, aPeers.List())
+	}
+	if !strings.Contains(logBuf.String(), "配对被拒：本机操作权限为禁止") {
+		t.Fatalf("应有可读的 warn 日志：%q", logBuf.String())
+	}
 }
