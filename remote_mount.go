@@ -11,14 +11,18 @@ import (
 	"github.com/klphp/lanlink/internal/shared"
 	"github.com/klphp/lanlink/internal/tray"
 	"github.com/klphp/lanlink/internal/webdavfs"
-	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// remoteMountSvc / remoteMountCache 由 main 注入：本机服务与托盘目录缓存都在
-// main() 里是局部变量，挂载代码在包级函数里用不到，所以启动时挂一份引用。
+// remoteMountSvc / remoteMountCache / remoteMountWins / remoteMountOpen 由 main 注入：
+// 本机服务、托盘目录缓存、窗口管理器都在 main() 里是局部变量，挂载代码在包级
+// 函数里用不到，所以启动时挂一份引用。
 var (
 	remoteMountSvc   *services.LanlinkService
 	remoteMountCache func() map[string][]tray.RemoteSharedEntry
+	// remoteMountWins 当前开着的窗口名（没有就返回空切片）。
+	remoteMountWins func() []string
+	// remoteMountOpen 按名字打开（或聚焦）一个窗口。
+	remoteMountOpen func(name string) error
 )
 
 // mountMgr 本机挂载表：托盘「共享目录 ▸ 设备 ▸ 目录」点目录时挂一次，
@@ -86,7 +90,9 @@ func (r mountRemote) Delete(ctx context.Context, rel string) error {
 func openRemoteSharedDir(dev services.Device, dir string) {
 	if !mount.Supported() {
 		slog.Info("挂载共享目录：本平台暂不支持", "device", dev.ID, "dir", dir)
-		showMountUnsupported()
+		// 文案只发 i18n 键（见 internal/i18n）：Go 侧不内置翻译表，词条在
+		// frontend/src/i18n/locales/ 的 zh-CN / en-US 两份文件里，由前端 t() 翻。
+		emitMountError(i18n.Err(i18n.ErrMountUnsupported, ""))
 		return
 	}
 	access := remoteSharedAccess(dev.ID, dir)
@@ -97,7 +103,7 @@ func openRemoteSharedDir(dev services.Device, dir string) {
 	})
 	if err != nil {
 		slog.Warn("挂载对方共享目录失败", "device", dev.ID, "dir", dir, "err", err)
-		showMountError(err)
+		emitMountError(i18n.Err(i18n.ErrMountFailed, err.Error()))
 		return
 	}
 	slog.Info("已挂载对方共享目录", "device", dev.ID, "dir", dir, "mount", info.MountPoint)
@@ -157,31 +163,26 @@ func syncRemoteMounts(devices []services.Device) {
 	}
 }
 
-// showMountUnsupported Windows（本版不挂载）点目录项时给一句明确提示。
+// emitMountError 挂载失败 / 不支持时把原因交给前端翻成当前语言显示（不静默）。
 //
-// 文案只发 i18n 键（见 internal/i18n）：Go 侧不内置翻译表，词条在
-// frontend/src/i18n/locales/ 的 zh-CN / en-US 两份文件里。
-func showMountUnsupported() {
-	app := application.Get()
-	if app == nil {
+// 不再用 app.Dialog：Wails 原生对话框不经过前端 t()，只能把 i18n 键名原样
+// 摆给用户看。这里改发事件，payload 是 i18n 键串，前端 formatError() 翻译后
+// 渲染成一条提示条。
+//
+// 托盘常驻下可能一个窗口都没开（事件没人收）：先打开设置窗口，值同时留在
+// 服务里（TakeMountError），窗口挂载完会来取走，保证这一点一下一定有反馈。
+func emitMountError(err error) {
+	if err == nil || remoteMountSvc == nil {
 		return
 	}
-	app.Dialog.Info().
-		SetTitle("LanLink").
-		SetMessage(string(i18n.ErrMountUnsupported)).
-		Show()
-}
-
-// showMountError 挂载失败时把原因明确告诉用户（不静默）。
-func showMountError(err error) {
-	app := application.Get()
-	if app == nil {
-		return
+	msg := err.Error()
+	slog.Warn("挂载共享目录提示（发往界面）", "msg", msg)
+	if remoteMountWins != nil && len(remoteMountWins()) == 0 && remoteMountOpen != nil {
+		if oerr := remoteMountOpen("settings"); oerr != nil {
+			slog.Warn("为显示挂载提示打开设置窗口失败", "err", oerr)
+		}
 	}
-	app.Dialog.Error().
-		SetTitle("LanLink").
-		SetMessage(i18n.Err(i18n.ErrMountFailed, err.Error()).Error()).
-		Show()
+	remoteMountSvc.EmitMountError(msg)
 }
 
 var _ webdavfs.Remote = mountRemote{}

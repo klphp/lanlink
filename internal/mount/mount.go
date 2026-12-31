@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -140,7 +141,7 @@ type opening struct {
 // 复用结果（成功 → 打开同一挂载点；失败 → 原样拿到同一个错误）。没有这层，
 // 连点两次会各起一个 HTTP 服务、重复 mount 同一挂载点，后到的还会把先挂的卸掉，
 // 先挂那次的 server/ln 就成孤儿永不 Close。
-func (m *Manager) Open(deviceID, dir string, opts FileSystemOptions) (MountInfo, error) {
+func (m *Manager) Open(deviceID, dir string, opts FileSystemOptions) (info MountInfo, err error) {
 	if !Supported() {
 		return MountInfo{}, ErrUnsupported
 	}
@@ -163,12 +164,20 @@ func (m *Manager) Open(deviceID, dir string, opts FileSystemOptions) (MountInfo,
 	m.opening[k] = op
 	m.mu.Unlock()
 
-	info, err := m.mountNew(deviceID, dir, k, opts)
-	m.mu.Lock()
-	op.info, op.err = info, err
-	delete(m.opening, k)
-	close(op.done)
-	m.mu.Unlock()
+	// 收尾一律走 defer：mountNew 中途 panic 时也要把结果写回、把 opening 摘掉、
+	// 关掉 done —— 否则等待方会永久阻塞在 <-op.done 上。
+	defer func() {
+		if r := recover(); r != nil {
+			info, err = MountInfo{}, fmt.Errorf("挂载过程异常：%v", r)
+		}
+		m.mu.Lock()
+		op.info, op.err = info, err
+		delete(m.opening, k)
+		close(op.done)
+		m.mu.Unlock()
+	}()
+
+	info, err = m.mountNew(deviceID, dir, k, opts)
 	if err != nil {
 		return MountInfo{}, err
 	}
@@ -313,11 +322,21 @@ func (m *Manager) Close() {
 }
 
 // teardown 卸载 + 关服务 + 删挂载点（顺序：先 umount 再删目录）。
+//
+// 卸载失败时**不删**挂载点：挂载还活着的话，os.RemoveAll 会顺着挂载点删到
+// 对方的远端目录里去。只记一行 Warn 保留现场，留给下次 Open 时的
+// 「旧挂载点先卸再挂」或用户手工 unmount 处理。
 func (m *Manager) teardown(rec *mounted) {
+	var uerr error
 	if rec.unmount != nil {
-		_ = rec.unmount()
+		uerr = rec.unmount()
 	} else {
-		_ = m.runUnmount(rec.info.MountPoint)
+		uerr = m.runUnmount(rec.info.MountPoint)
+	}
+	if uerr != nil {
+		slog.Warn("卸载挂载点失败，保留挂载点不删", "mount", rec.info.MountPoint, "err", uerr)
+	} else {
+		_ = os.RemoveAll(rec.info.MountPoint)
 	}
 	if rec.server != nil {
 		_ = rec.server.Close()
@@ -325,7 +344,6 @@ func (m *Manager) teardown(rec *mounted) {
 	if rec.ln != nil {
 		_ = rec.ln.Close()
 	}
-	_ = os.RemoveAll(rec.info.MountPoint)
 }
 
 // Mounts 当前挂载的快照（周期刷新里核对设备在线 / 目录是否还在用）。

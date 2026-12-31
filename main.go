@@ -834,6 +834,9 @@ func main() {
 	// 挂载共享目录（remote_mount.go）是包级函数，把本机服务和目录缓存挂进去。
 	remoteMountSvc = lanlinkSvc
 	remoteMountCache = trayRemoteCache.snapshot
+	// 挂载失败提示发给界面：窗口一个都没开时先开设置窗口再发，保证用户看得见。
+	remoteMountWins = windowManager.List
+	remoteMountOpen = windowManager.Open
 
 	// deviceByID 托盘回调统一按设备 ID 命中设备（回调传的是 ID，不是名字）。
 	//

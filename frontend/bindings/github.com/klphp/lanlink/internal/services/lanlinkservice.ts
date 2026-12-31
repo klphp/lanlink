@@ -131,6 +131,13 @@ export function ControlState(): $CancellablePromise<$models.ControlState> {
 }
 
 /**
+ * EmitMountError 记下待显示的挂载提示并发事件通知窗口。
+ */
+export function EmitMountError(msg: string): $CancellablePromise<void> {
+    return $Call.ByID(1193584958, msg);
+}
+
+/**
  * GetSettings 读本机设置（走 settings.Store，文件坏了由它报错，不重置）。
  */
 export function GetSettings(): $CancellablePromise<settings$0.Settings> {
@@ -339,6 +346,26 @@ export function RemoteSharedTarget(): $CancellablePromise<string> {
 }
 
 /**
+ * RemoteSharedTargetDir 取走（读后清空）托盘指定的共享目录路径；没有则空串。
+ * 
+ * 读后清空与 RemoteSharedTarget 一致：调用方先取 ID 再取目录（先取 ID 会把
+ * 两个都清掉），所以前端要一次性取全会用 RemoteSharedTargetWithDir。
+ */
+export function RemoteSharedTargetDir(): $CancellablePromise<string> {
+    return $Call.ByID(3955326281);
+}
+
+/**
+ * RemoteSharedTargetWithDir 一次性取走（读后清空）目标设备 ID 与目录路径。
+ * 
+ * 前端一次调用就能把两个值都拿到，避免「先取 ID 再取 dir」时 ID 已把 dir
+ * 清空的顺序坑。
+ */
+export function RemoteSharedTargetWithDir(): $CancellablePromise<[string, string]> {
+    return $Call.ByID(2733023877);
+}
+
+/**
  * RemoteWriteFile 把 data 写进设备 node 上共享目录 dirID 内的 relPath（新建或覆盖同名）。
  * 对方该目录只有只读权限时回 err.shared.accessDenied。
  */
@@ -421,6 +448,17 @@ export function SetRemoteSharedTarget(node: string): $CancellablePromise<void> {
 }
 
 /**
+ * SetRemoteSharedTargetDir 记下「哪台设备的哪个共享目录」并通知窗口切换。
+ * 
+ * 与 SetRemoteSharedTarget 同一份待消费状态（事件也同一个），只是多带一个
+ * 目录路径：前端取到后除了打开那台设备的共享目录面板，还可定位到这一条。
+ * dir 为空时等价于 SetRemoteSharedTarget(node)（只到设备面板）。
+ */
+export function SetRemoteSharedTargetDir(node: string, dir: string): $CancellablePromise<void> {
+    return $Call.ByID(3817322321, node, dir);
+}
+
+/**
  * SetSharedDirAccess 改一条共享目录的对外权限（ro/rw/modify）。
  */
 export function SetSharedDirAccess(path: string, access: string): $CancellablePromise<void> {
@@ -458,6 +496,13 @@ export function StartPairing(): $CancellablePromise<[string, string]> {
  */
 export function StopControl(): $CancellablePromise<void> {
     return $Call.ByID(1783671961);
+}
+
+/**
+ * TakeMountError 取走（读后清空）待显示的挂载提示；没有则空串。
+ */
+export function TakeMountError(): $CancellablePromise<string> {
+    return $Call.ByID(2351100878);
 }
 
 /**
