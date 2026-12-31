@@ -68,10 +68,34 @@ func listenerPort(ln net.Listener) int {
 const ProtocolVersion = "1"
 
 // 单条请求/响应的长度上限与读写超时。
+//
+// 通道一条请求就是一行 JSON。剪贴板条目（图片 base64 内联）可能上百 KB，
+// 上限取 2MB 这个有界值：足够装下常见截图，又不至于让单条请求打爆内存。
+// 超限时收发两端都要给出「条目 N 字节超过通道上限 M」的明确错误，
+// 不能只回 "invalid json"。
 const (
-	maxLineBytes = 64 * 1024
+	maxLineBytes = 2 << 20
 	ioTimeout    = 10 * time.Second
 )
+
+// MaxLineBytes 通道单行（一条请求 / 响应）的字节上限，供上层预检与报错用。
+const MaxLineBytes = maxLineBytes
+
+// ErrLineTooLarge 一条请求 / 响应超过通道上限。
+var ErrLineTooLarge = errors.New("请求超过通道上限")
+
+// readBoundedLine 读一行（以 '\n' 结束），超过 limit 字节时返回带字节数的错误。
+func readBoundedLine(r io.Reader, limit int) ([]byte, error) {
+	br := bufio.NewReaderSize(io.LimitReader(r, int64(limit)+1), 4096)
+	line, err := br.ReadBytes('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	if len(line) > limit {
+		return nil, fmt.Errorf("%w：条目 %d 字节超过通道上限 %d 字节", ErrLineTooLarge, len(line), limit)
+	}
+	return line, err
+}
 
 // ServerOptions 服务端构造参数。
 type ServerOptions struct {
@@ -257,9 +281,13 @@ func (s *Server) serveConn(raw net.Conn) {
 	defer tc.Close()
 
 	_ = tc.SetDeadline(time.Now().Add(ioTimeout))
-	br := bufio.NewReaderSize(io.LimitReader(tc, maxLineBytes), 4096)
-	line, err := br.ReadBytes('\n')
+	line, err := readBoundedLine(tc, maxLineBytes)
 	if err != nil && !errors.Is(err, io.EOF) {
+		if errors.Is(err, ErrLineTooLarge) {
+			s.log.Warn("请求超过通道上限", "remote", raw.RemoteAddr().String(), "err", err)
+			s.writeResponse(tc, Response{Error: err.Error()})
+			return
+		}
 		s.log.Warn("读取请求失败", "remote", raw.RemoteAddr().String(), "err", err)
 		return
 	}
@@ -412,11 +440,16 @@ func Call(ctx context.Context, addr string, ident *Identity, peer Peer, req Requ
 	defer conn.Close()
 
 	_ = conn.SetDeadline(time.Now().Add(ioTimeout))
-	if _, err := conn.Write(append(mustJSON(req), '\n')); err != nil {
+	payload := append(mustJSON(req), '\n')
+	if len(payload) > maxLineBytes {
+		// 发送前先自查：超限就别发出去让对方解出 "invalid json"。
+		return Response{}, fmt.Errorf("%w：请求 %d 字节超过通道上限 %d 字节", ErrLineTooLarge, len(payload), maxLineBytes)
+	}
+	if _, err := conn.Write(payload); err != nil {
 		return Response{}, fmt.Errorf("发送请求失败：%w", err)
 	}
 
-	line, err := bufio.NewReaderSize(io.LimitReader(conn, maxLineBytes), 4096).ReadBytes('\n')
+	line, err := readBoundedLine(conn, maxLineBytes)
 	if err != nil {
 		return Response{}, fmt.Errorf("读取响应失败：%w", err)
 	}
