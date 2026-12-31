@@ -11,6 +11,13 @@ import (
 type AppService struct {
 	Config *config.Config
 	Server *server.Server
+
+	// LocaleDir 语言状态文件的目录；空 = os.UserConfigDir()/lanlink（与 settings.json 同目录）。
+	LocaleDir string
+	// OnLocaleChange 语言切换后的回调（main 用它重建托盘菜单）。
+	OnLocaleChange func(locale string, labels map[string]string)
+
+	curLocale string
 }
 
 // Info 应用信息，前端显示在标题栏/关于页。
@@ -53,10 +60,9 @@ func (s *AppService) GetInfo() Info {
 	}
 
 	// ── i18n ──
-	loc := s.Config.I18n.DefaultLocale
-	if loc == "" {
-		loc = "zh-CN"
-	}
+	// 当前语言：前端切换过 / locale.json 里有 → 用它；否则 config 的
+	// defaultLocale 显式写了 → 用它；都没写 → 跟随系统语言（中文系统 zh-CN，其它 en-US）。
+	loc := s.resolveLocale()
 	fb := s.Config.I18n.FallbackLocale
 	if fb == "" {
 		fb = loc

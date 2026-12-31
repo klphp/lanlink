@@ -86,6 +86,10 @@ export async function initI18n(cfg: I18nConfig | undefined): Promise<void> {
   locale.value = target;
 
   document.documentElement.lang = target;
+
+  // 初始化拿到生效语言后同步一次：首次启动就把语言落盘，下次开机托盘
+  // 在窗口挂载之前也能按这个语言渲染。
+  await pushLocaleToBackend();
 }
 
 /** 切换语言。未启用多语言时不做任何事。 */
@@ -96,6 +100,31 @@ export async function setLocale(l: string): Promise<void> {
   locale.value = l;
   localStorage.setItem(STORAGE_KEY, l);
   document.documentElement.lang = l;
+  await pushLocaleToBackend();
+}
+
+/**
+ * 把当前语言 + 该语言下的 tray.* 译文推给后端。
+ *
+ * 为什么：托盘文案在 Go 侧渲染，界面语言却只在前端（localStorage）。
+ * 后端按项目规则不内置翻译表，所以由前端整段推过去、后端落 locale.json；
+ * 下次启动在窗口挂载之前，后端就能按上次的语言把托盘画对。
+ * 失败只告警：托盘退回中文默认文案，不该挡住界面。
+ */
+async function pushLocaleToBackend(): Promise<void> {
+  const dict = messages[locale.value] ?? {};
+  const labels: Record<string, string> = {};
+  for (const [k, v] of Object.entries(dict)) {
+    if (k.startsWith("tray.")) labels[k] = v;
+  }
+  try {
+    const { AppService } = await import(
+      "../../bindings/github.com/klphp/lanlink/internal/services"
+    );
+    await AppService.SetLocale(locale.value, labels);
+  } catch (e) {
+    console.warn("[i18n] 同步语言到后端失败（托盘将用默认中文文案）", e);
+  }
 }
 
 /**
