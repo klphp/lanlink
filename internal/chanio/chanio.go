@@ -21,8 +21,8 @@ type Pusher interface {
 // 通道单行上限见 internal/pair 的 MaxLineBytes（32MB），256KB 块 base64 后约
 // 350KB，仍远低于上限。
 // 实测（本机 loopback 走 pair 通道，单轮 4MB，internal/chanio 的
-// BenchmarkChunkUpload）：32KB 每块 18.45 MB/s，256KB 每块 58.30 MB/s（约 3.2 倍），
-// 故取 256KB。
+// BenchmarkChunkUpload32K/256K，bench_test.go）：约 14→49 MB/s，故取 256KB。
+// 具体单次数字见 bench_test.go。
 const ChunkSize = 256 * 1024
 
 // Split 把 data 按 size 切块，返回每块的起止下标（[from, to)）。

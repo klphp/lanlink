@@ -47,9 +47,15 @@ const (
 	OpCapture  = "screen.capture"
 )
 
-// chunkSize 每块原始字节数（= chanio.ChunkSize）：base64 后 43692 字节，加上
-// JSON 字段名仍远低于 internal/pair 的 maxLineBytes（32MB）。
-const chunkSize = chanio.ChunkSize
+// chunkSize 每块原始字节数：固定 32KB（base64 后约 43.7KB），不跟随
+// chanio.ChunkSize。截屏是单张图，块大小对总耗时只差毫秒级（8 次 vs 40 次
+// 往返），但分块偏移由服务端按 p.Seq * chunkSize 算，而旧客户端按 begin.Chunk
+// 取 step 并有 `if step > chunkSize(旧 32KB) { step = chunkSize }` 的钳制——服务端
+// 一旦改成 256KB，旧客户端 + 新服务端就会算出不一致的偏移，最后在
+// len(data) != end.Size 处失败。故此处冻结 32KB，不随 chanio.ChunkSize 变；
+// 文件传输 / 共享目录 / mcp 的 256KB 不受影响（那三处按 offset/seq 递增）。
+// 通道单行上限仍是 internal/pair 的 maxLineBytes（32MB）。
+const chunkSize = 32 * 1024
 
 // phase 取值（沿用 file.send 的 phase 写法）。
 const (

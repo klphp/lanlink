@@ -30,7 +30,8 @@ const (
 	OpSetAccess = "share.setAccess"
 )
 
-// 单块大小：通道单行上限是 pair.maxLineBytes（32MB），每块 32KB，base64 后约 43KB。
+// 单块大小（= chanio.ChunkSize，256KB）：通道单行上限是 pair.maxLineBytes（32MB），
+// 256KB 块 base64 后约 350KB，加上 JSON 外壳仍远低于上限。
 const (
 	defaultChunk = chanio.ChunkSize
 	maxChunk     = chanio.ChunkSize

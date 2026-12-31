@@ -91,7 +91,7 @@ func (s *Service) FSGet(ctx context.Context, in FSGetIn) (FSGetOut, error) {
 }
 
 // FSPut 原子写文件（0600，可选 sha256 校验；不符不覆盖）。
-// 跨机时按 phase 分块传（每块 chanio.ChunkSize=32KB），对端在 commit 前校验大小与 sha256。
+// 跨机时按 phase 分块传（每块 chanio.ChunkSize=256KB），对端在 commit 前校验大小与 sha256。
 func (s *Service) FSPut(ctx context.Context, in FSPutIn) (FSPutOut, error) {
 	peer, local, err := s.resolve(in.Node)
 	if err != nil {
