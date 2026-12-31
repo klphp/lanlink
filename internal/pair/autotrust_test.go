@@ -214,6 +214,9 @@ func TestAutoTrustDeniedByOpPermission(t *testing.T) {
 	if !strings.Contains(err.Error(), "err.pair.permissionDenied") {
 		t.Fatalf("拒绝原因应带 err.pair.permissionDenied：%v", err)
 	}
+	if !errors.Is(err, ErrPairPermissionDenied) {
+		t.Fatalf("拒绝原因应为 ErrPairPermissionDenied（errors.Is，错误码键名裸值）：%v", err)
+	}
 	if n := len(bPeers.List()); n != 0 {
 		t.Fatalf("deny 时本机 peers 不该被写入：%d 条 %v", n, bPeers.List())
 	}

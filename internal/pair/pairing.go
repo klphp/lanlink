@@ -47,7 +47,7 @@ var (
 	ErrPairDial    = errors.New("err.pair.dialFailed")
 	ErrPairRemote  = errors.New("err.pair.remoteError")
 	// ErrPairPermissionDenied 本机「操作权限 = 禁止」时拒收自动信任握手。
-	ErrPairPermissionDenied = errors.New("err.pair.permissionDenied: operation permission denied")
+	ErrPairPermissionDenied = errors.New("err.pair.permissionDenied")
 )
 
 // pairingRequest 一行 JSON 配对请求。公钥由 TLS 客户端证书承载；
@@ -437,6 +437,8 @@ func PairAtWithPort(ctx context.Context, addr string, ident *Identity, peers *Pe
 			return Peer{}, ErrCodeUsed
 		case ErrBadCode.Error():
 			return Peer{}, ErrBadCode
+		case ErrPairPermissionDenied.Error():
+			return Peer{}, ErrPairPermissionDenied
 		default:
 			return Peer{}, fmt.Errorf("%w: %s", ErrPairRemote, resp.Error)
 		}

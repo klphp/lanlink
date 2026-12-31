@@ -141,7 +141,7 @@ func (a *AutoTrust) Consider(ctx context.Context, id, name, host string, pairPor
 				// 对方明确回绝（如操作权限为禁止）或应答不符：可读原因记一条 warn，
 				// 否则本机什么都不留、看不出来为什么一直握不上。
 				a.log.Warn("自动信任握手被对方回绝或应答不符",
-					"peer", name, "peerID", id, "addr", addr, "err", err)
+					"peer", name, "peerID", id, "expectID", id, "addr", addr, "err", err)
 			}
 			return // 其余错误（对方没起配对端口等）不刷日志，等下一轮重试
 		}
@@ -215,6 +215,9 @@ func TrustAt(ctx context.Context, addr string, ident *Identity, peers *Peers, na
 		return Peer{}, false, fmt.Errorf("%w: 读响应失败：%v", ErrPairRemote, err)
 	}
 	if !resp.OK {
+		if resp.Code == ErrPairPermissionDenied.Error() {
+			return Peer{}, false, ErrPairPermissionDenied
+		}
 		return Peer{}, false, fmt.Errorf("%w: %s", ErrPairRemote, resp.Error)
 	}
 	if resp.PubKey != "" && resp.PubKey != base64.StdEncoding.EncodeToString(pub) {

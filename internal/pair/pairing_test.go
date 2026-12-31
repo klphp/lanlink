@@ -256,6 +256,8 @@ func TestPairDeniedByOpPermission(t *testing.T) {
 	defer cancel()
 	if _, err := PairAt(ctx, bAddr, aID, aPeers, code, "A"); err == nil {
 		t.Fatal("本机操作权限为禁止时配对码入口应当被拒，不能静默成功")
+	} else if !errors.Is(err, ErrPairPermissionDenied) {
+		t.Fatalf("拒绝原因应为 ErrPairPermissionDenied（errors.Is）：%v", err)
 	} else if !strings.Contains(err.Error(), "err.pair.permissionDenied") {
 		t.Fatalf("拒绝原因应带 err.pair.permissionDenied：%v", err)
 	}
