@@ -231,10 +231,15 @@ async function readFile(fe: FileEntry) {
   const dir = selectedDir.value;
   if (!dev || !dir || fe.isDir) return;
   const rel = joinRel(relPath.value, fe.name);
-  busy.value = `read:${rel}`;
   fileError.value = "";
   notice.value = "";
   preview.value = null;
+  // 先按列表里报的大小挡掉大文件，不把整份内容拉进内存
+  if (typeof fe.size === "number" && fe.size > PREVIEW_LIMIT) {
+    notice.value = `${t("settings.remote.tooLarge")} ${formatSize(fe.size)}`;
+    return;
+  }
+  busy.value = `read:${rel}`;
   try {
     const b64 = await LanlinkService.RemoteReadFile(dev.id, dir.path, rel);
     const bytes = b64ToBytes(b64 ?? "");

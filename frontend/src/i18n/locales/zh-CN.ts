@@ -104,7 +104,7 @@ export const zhCN: Record<string, string> = {
   "settings.remote.cancel": "取消",
   "settings.remote.previewTitle": "预览",
   "settings.remote.close": "关闭",
-  "settings.remote.tooLarge": "文件太大，不在页面里预览，请点下载。大小：",
+  "settings.remote.tooLarge": "文件超过 256 KB，不在页面里预览，请点下载。大小：",
   "settings.remote.notText": "这不是文本文件，看不了内容，请点下载。",
   "settings.remote.downloadStarted": "已开始下载：",
   "settings.remote.uploaded": "已上传：",
