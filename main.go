@@ -793,10 +793,18 @@ func main() {
 			controlCopy[k] = v
 		}
 		trayMu.Unlock()
+		// 截图保存目录：settings 里是 ~/ 写法，展开成绝对路径给「打开截图保存目录」用。
+		var screenshotDir string
+		if s, serr := settingsStore.Get(); serr == nil {
+			if abs, aerr := transfer.ExpandHome(s.ScreenshotDir); aerr == nil {
+				screenshotDir = abs
+			}
+		}
 		return tray.Model{
 			OnlineCount:      online,
 			Devices:          devs,
 			SharedDirs:       sharedDirs,
+			ScreenshotDir:    screenshotDir,
 			ControlModes:     controlCopy,
 			ClipboardEnabled: true,
 			OnSendFiles: func(device string) {
@@ -805,16 +813,10 @@ func main() {
 					slog.Warn("发送文件：设备不在列表里", "device", device)
 					return
 				}
-				paths, derr := app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
-					CanChooseFiles:          true,
-					AllowsMultipleSelection: true,
-					Title:                   "选择要发送的文件",
-				}).PromptForMultipleSelection()
+				// 走绑定方法 PickSendFiles：托盘 accessory 形态下必须 AttachToWindow
+				// 才会弹框（与选择共享目录同一个坑）。
+				paths, derr := lanlinkSvc.PickSendFiles()
 				if derr != nil {
-					// 用户取消选择：静默返回（Wails 在 macOS/Windows 取消时给的是带 cancel 的错误）
-					if len(paths) == 0 && strings.Contains(strings.ToLower(derr.Error()), "cancel") {
-						return
-					}
 					slog.Warn("发送文件：打开文件选择器失败", "device", device, "err", derr)
 					return
 				}
@@ -825,6 +827,11 @@ func main() {
 					if _, serr := lanlinkSvc.SendFile(dev.ID, []string{p}); serr != nil {
 						slog.Warn("发送文件失败", "device", dev.Name, "path", p, "err", serr)
 					}
+				}
+			},
+			OnOpenScreenshotDir: func(dir string) {
+				if err := openInFileManager(dir); err != nil {
+					slog.Warn("打开截图保存目录失败", "dir", dir, "err", err)
 				}
 			},
 			OnOpenSharedDir: func(dir string) {

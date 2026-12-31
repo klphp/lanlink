@@ -68,8 +68,10 @@ type Model struct {
 	OnlineCount int
 	// Devices 已配对设备；为空时三个设备子菜单置灰。
 	Devices []Device
-	// SharedDirs 本机共享目录；为空时「共享目录」「在访达中打开共享目录」置灰。
+	// SharedDirs 本机共享目录；为空时「我的共享目录」置灰。
 	SharedDirs []string
+	// ScreenshotDir 截图保存目录（绝对路径）；为空时「打开截图保存目录」置灰。
+	ScreenshotDir string
 	// ClipboardEnabled 剪贴板窗口是否可用；未配置时「查看共享剪贴板内容」置灰。
 	ClipboardEnabled bool
 	// ControlModes 设备名 → 当前键鼠控制模式（只用于菜单打勾，其它包不解释它）。
@@ -84,20 +86,22 @@ type Model struct {
 	OnCaptureDisplay func(device string, displayID string)
 	OnSendFiles      func(device string)
 	OnViewClipboard  func()
-	OnQuit           func()
+	// OnOpenScreenshotDir 打开截图保存目录（绝对路径，由调用方把 settings 值展开）。
+	OnOpenScreenshotDir func(dir string)
+	OnQuit              func()
 }
 
 // 菜单文案，按原型托盘菜单逐字照抄。
 const (
-	StatusFormat       = "LanLink · 在线 · %d 台设备"
-	LabelControl       = "键盘鼠标控制"
-	LabelCapture       = "截取对方屏幕"
-	LabelSendFiles     = "发送文件…"
-	LabelSharedDirs    = "共享目录"
-	LabelOpenSharedDir = "在访达中打开共享目录"
-	LabelOpenSettings  = "打开设置…"
-	LabelViewClipboard = "查看共享剪贴板内容"
-	LabelQuit          = "退出 LanLink"
+	StatusFormat           = "LanLink · 在线 · %d 台设备"
+	LabelControl           = "键盘鼠标控制"
+	LabelCapture           = "截取对方屏幕"
+	LabelSendFiles         = "发送文件…"
+	LabelSharedDirs        = "我的共享目录"
+	LabelOpenScreenshotDir = "打开截图保存目录"
+	LabelOpenSettings      = "打开设置…"
+	LabelViewClipboard     = "查看共享剪贴板内容"
+	LabelQuit              = "退出 LanLink"
 )
 
 // BuildMenu 把模型转成菜单项列表（纯函数，不依赖 Wails）。
@@ -105,8 +109,8 @@ const (
 // 顺序与原型一致：
 //
 //	状态行 / 分隔线 / 键盘鼠标控制 ▸ / 截取对方屏幕 ▸ / 发送文件… ▸ /
-//	共享目录 ▸ / 在访达中打开共享目录 / 分隔线 / 打开设置… /
-//	查看共享剪贴板内容 / 分隔线 / 退出 LanLink
+//	我的共享目录 ▸ / 分隔线 / 打开设置… /
+//	查看共享剪贴板内容 / 打开截图保存目录 / 分隔线 / 退出 LanLink
 func BuildMenu(m Model) []Item {
 	hasDevices := len(m.Devices) > 0
 	hasDirs := len(m.SharedDirs) > 0
@@ -142,15 +146,6 @@ func BuildMenu(m Model) []Item {
 			HasSubmenu: true,
 			Children:   sharedDirItems(m.SharedDirs, m.OnOpenSharedDir),
 		},
-		{
-			Label:   LabelOpenSharedDir,
-			Enabled: hasDirs && m.OnOpenSharedDir != nil,
-			Action: func() {
-				if m.OnOpenSharedDir != nil && len(m.SharedDirs) > 0 {
-					m.OnOpenSharedDir(m.SharedDirs[0])
-				}
-			},
-		},
 		{IsSeparator: true},
 		{
 			Label:   LabelOpenSettings,
@@ -161,6 +156,15 @@ func BuildMenu(m Model) []Item {
 			Label:   LabelViewClipboard,
 			Enabled: m.ClipboardEnabled && m.OnViewClipboard != nil,
 			Action:  m.OnViewClipboard,
+		},
+		{
+			Label:   LabelOpenScreenshotDir,
+			Enabled: m.ScreenshotDir != "" && m.OnOpenScreenshotDir != nil,
+			Action: func() {
+				if m.OnOpenScreenshotDir != nil && m.ScreenshotDir != "" {
+					m.OnOpenScreenshotDir(m.ScreenshotDir)
+				}
+			},
 		},
 		{IsSeparator: true},
 		{
