@@ -899,9 +899,12 @@ func main() {
 				} else {
 					slog.Info("发送文件：对话框宿主窗口", "device", dev.Name, "window", host.Name())
 				}
-				// 走绑定方法 PickSendFiles：托盘 accessory 形态下必须 AttachToWindow
-				// 才会弹框（与选择共享目录同一个坑）。
+				// 宿主窗口经带外通道交给 PickSendFiles（绑定方法签名不能带 Go
+				// 参数），对话框才会 AttachToWindow 前置；之前这里只打了日志、
+				// 没传下去，等于白取。
+				services.SetSendFilesHost(host)
 				paths, derr := lanlinkSvc.PickSendFiles()
+				services.SetSendFilesHost(nil)
 				if derr != nil {
 					slog.Warn("发送文件：打开文件选择器失败", "device", device, "err", derr)
 					return
