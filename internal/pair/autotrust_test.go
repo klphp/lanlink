@@ -1,15 +1,18 @@
 package pair
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -177,12 +180,68 @@ func TestAutoTrustSkipsSelfAndRepeat(t *testing.T) {
 	time.Sleep(30 * time.Millisecond)
 }
 
+// 本机操作权限 = 禁止时：自动信任握手被拒（回 err.pair.permissionDenied），
+// 本机 peers.json 条数不增（静默成功算失败）。
+func TestAutoTrustDeniedByOpPermission(t *testing.T) {
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	dir := t.TempDir()
+	bID, err := LoadOrCreateIdentity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bPeers, err := OpenPeers(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bp := NewPairing(bID, bPeers, PairingOptions{
+		Name: "B", Port: -1, TrustPort: 50001, Logger: logger,
+		OpPerm: func() string { return "deny" },
+	})
+	if err := bp.Start(); err != nil {
+		t.Fatalf("pairing start: %v", err)
+	}
+	t.Cleanup(func() { _ = bp.Close() })
+	bAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(bp.Port()))
+
+	aID, aPeers, _, _ := startPairingFor(t, "A", 50002)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, _, err = TrustAt(ctx, bAddr, aID, aPeers, "A", 50002, "")
+	if err == nil {
+		t.Fatal("本机操作权限为禁止时信任握手应当被拒，不能静默成功")
+	}
+	if !strings.Contains(err.Error(), "err.pair.permissionDenied") {
+		t.Fatalf("拒绝原因应带 err.pair.permissionDenied：%v", err)
+	}
+	if n := len(bPeers.List()); n != 0 {
+		t.Fatalf("deny 时本机 peers 不该被写入：%d 条 %v", n, bPeers.List())
+	}
+	if n := len(aPeers.List()); n != 0 {
+		t.Fatalf("握手被拒时发起方也不该写记录：%d 条 %v", n, aPeers.List())
+	}
+	if !strings.Contains(logBuf.String(), "自动信任被拒：本机操作权限为禁止") {
+		t.Fatalf("应有可读的 warn 日志：%q", logBuf.String())
+	}
+}
+
 // wantID 不符（发现记录说是一台、应答的是另一台）→ 拒绝，不写记录。
 func TestAutoTrustIDMismatchRejected(t *testing.T) {
 	_, _, _, bAddr := startPairingFor(t, "B", 50001)
-	aID, aPeers, _, _ := startPairingFor(t, "A", 50002)
+	// A 只需要身份与 peers，不用起自己的配对服务端。
+	aDir := t.TempDir()
+	aID, err := LoadOrCreateIdentity(aDir)
+	if err != nil {
+		t.Fatalf("identity: %v", err)
+	}
+	aPeers, err := OpenPeers(aDir)
+	if err != nil {
+		t.Fatalf("peers: %v", err)
+	}
 	at := NewAutoTrust(aID, aPeers, AutoTrustOptions{Name: "A", TrustPort: 50002})
-	_, _, err := at.TrustOnce(context.Background(), bAddr, "not-the-same-id")
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, _, err = at.TrustOnce(ctx, bAddr, "not-the-same-id")
 	if !errors.Is(err, ErrPairRemote) {
 		t.Fatalf("应报 id 不一致：%v", err)
 	}

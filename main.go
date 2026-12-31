@@ -185,7 +185,17 @@ func main() {
 			svcTrustPort = pserver.Port()
 			// 配对服务端（一次性文本码）：独立端口，起不来只影响配对码，
 			// 可信通道与其余功能照旧。
-			if pr := pair.NewPairing(ident, pstore, pair.PairingOptions{Name: devName, TrustPort: pserver.Port()}); pr != nil {
+			if pr := pair.NewPairing(ident, pstore, pair.PairingOptions{
+				Name: devName, TrustPort: pserver.Port(),
+				OpPerm: func() string {
+					if settingsStore != nil {
+						if cur, gerr := settingsStore.Get(); gerr == nil {
+							return cur.OpPermission
+						}
+					}
+					return settings.Default().OpPermission
+				},
+			}); pr != nil {
 				if err := pr.Start(); err != nil {
 					slog.Warn("配对端口启动失败（自动信任不可用，其余不受影响）", "err", err)
 				} else {
