@@ -298,6 +298,21 @@ func (s *Server) serveConn(raw net.Conn) {
 	switch req.Op {
 	case "ping":
 		s.writeResponse(tc, Response{OK: true, ID: s.ident.ID, Name: s.name, Ver: ProtocolVersion})
+	case OpIdentify:
+		// 身份查询打到了可信通道端口（对端的存活探测会把 peers.json 记录的
+		// trust 端口当作候选端口先试一次）：这里按 identify 口径回本机身份，
+		// 只读、不改任何状态。TLS 握手已经用 serverTLSConfig 校验过客户端
+		// 公钥在 peers.json 里，所以只回身份不泄露额外信息。
+		// 回 TrustPort 让对端知道可信通道实际端口；PairPort 不在这里给
+		// （Server 不持有配对端口），对端拿不到时会用候选端口继续校验。
+		s.writeResponse(tc, Response{
+			OK:        true,
+			ID:        s.ident.ID,
+			Name:      s.name,
+			Ver:       ProtocolVersion,
+			PubKey:    encodePub(s.ident.PublicKey),
+			TrustPort: s.Port(),
+		})
 	default:
 		fn, ok := s.handler(req.Op)
 		if !ok {
@@ -359,6 +374,9 @@ type Response struct {
 	Ver   string          `json:"ver,omitempty"`
 	Body  json.RawMessage `json:"body,omitempty"`
 	Error string          `json:"error,omitempty"`
+	// PubKey / TrustPort：identify 应答时带上（应答方身份公钥与可信通道端口）。
+	PubKey    string `json:"pubKey,omitempty"`
+	TrustPort int    `json:"trustPort,omitempty"`
 }
 
 // PingResult ping 成功时对方返回的身份信息。
