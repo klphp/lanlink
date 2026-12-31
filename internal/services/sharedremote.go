@@ -52,6 +52,32 @@ func (s *LanlinkService) deviceOnline(id string) bool {
 	return false
 }
 
+// keyedError 保留原消息（键名只出现一次）但能按 errors.Is 认出 key。
+//
+// 直接用 fmt.Errorf("%w: %v", key, err) 会把键名再前置一遍，串里同一个键出现
+// 两次（err.settings.fieldNotAllowed: 对方拒绝请求：err.settings.fieldNotAllowed…），
+// 前端 formatError 会翻两遍。
+type keyedError struct {
+	key error
+	msg string
+}
+
+func (e *keyedError) Error() string { return e.msg }
+func (e *keyedError) Unwrap() error { return e.key }
+
+// wrapKey 把 err 包成可按 errors.Is 认出 key 的形式，但不再重复键名：
+// 消息里已含键名就整串沿用（键只在串里出现一次）；不含则原样返回。
+func wrapKey(key error, err error) error {
+	if err == nil || key == nil {
+		return err
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, key.Error()) || strings.HasPrefix(msg, key.Error()) {
+		return err
+	}
+	return &keyedError{key: key, msg: msg}
+}
+
 // mapSharedError 把通道带回来的错误原样透传：对方回的是 err.<域>.<名字> 键名，
 // 这里只把它包成可 errors.Is 的形式，文案与键名都不改写。
 func mapSharedError(err error) error {
@@ -71,13 +97,9 @@ func mapSharedError(err error) error {
 	}
 	msg := err.Error()
 	for _, k := range known {
-		if !strings.Contains(msg, k.Error()) {
-			continue
+		if strings.Contains(msg, k.Error()) {
+			return wrapKey(k, err)
 		}
-		if strings.HasPrefix(msg, k.Error()) {
-			return err
-		}
-		return fmt.Errorf("%w: %v", k, err)
 	}
 	return err
 }

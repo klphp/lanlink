@@ -34,6 +34,9 @@ import * as settings$0 from "../settings/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as shared$0 from "../shared/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as application$0 from "../../../../wailsapp/wails/v3/pkg/application/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -44,6 +47,13 @@ import * as $models from "./models.js";
  */
 export function AddSharedDir(path: string, access: string): $CancellablePromise<void> {
     return $Call.ByID(687687189, path, access);
+}
+
+/**
+ * AttachApp 绑上 app 实例（发事件用）。main 在 application.New 之后调用。
+ */
+export function AttachApp(app: application$0.App | null): $CancellablePromise<void> {
+    return $Call.ByID(2955401056, app);
 }
 
 /**
@@ -256,6 +266,15 @@ export function RemoteSetSettings(node: string, patch: { [_ in string]?: any } |
 }
 
 /**
+ * RemoteSettingsTarget 取走（读后清空）托盘指定的远程设置目标设备 ID；没有则空串。
+ * 
+ * 前端约定：设置页 mount 时调一次，以及收到 EventRemoteSettingsTarget 时再调一次。
+ */
+export function RemoteSettingsTarget(): $CancellablePromise<string> {
+    return $Call.ByID(1341144402);
+}
+
+/**
  * RemoteSharedDirs 列出设备 node 开放了哪些共享目录及其权限档位。
  * 对方操作权限为禁止时原样带回 err.shared.permissionDenied。
  */
@@ -322,6 +341,17 @@ export function SetClipboardLocked(id: string, locked: boolean): $CancellablePro
  */
 export function SetMcpEnabled(on: boolean): $CancellablePromise<void> {
     return $Call.ByID(2592543049, on);
+}
+
+/**
+ * SetRemoteSettingsTarget 记下要改哪台设备的设置，并通知设置窗口切换。
+ * 
+ * 不管设置窗口是否已打开都先写 pending：窗口没开时前端 mount 后会调
+ * RemoteSettingsTarget() 取走；窗口已开时前端收到事件也会来取（同一个值，
+ * 取一个清一个，不会留下过期目标）。
+ */
+export function SetRemoteSettingsTarget(node: string): $CancellablePromise<void> {
+    return $Call.ByID(944449802, node);
 }
 
 /**

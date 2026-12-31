@@ -718,6 +718,8 @@ func main() {
 	// AI：Manager 不依赖 app，但发事件（流式增量）需要 app 实例
 	aiSvc.BindApp(app)
 	aiSvc.BindManager(aiMgr)
+	// 托盘「远程设置」选设备时要给设置窗口发事件，需要 app 实例
+	lanlinkSvc.AttachApp(app)
 
 	// 窗口管理器需要 app 实例，所以放在 New 之后
 	windowManager := window.NewManager(app, cfg.Windows)
@@ -879,6 +881,19 @@ func main() {
 				}
 			},
 			OnOpenSettings: func() {
+				if err := windowManager.Open("settings"); err != nil {
+					slog.Error("托盘打开设置窗口失败", "err", err)
+				}
+			},
+			OnRemoteSettings: func(device string) {
+				dev, ok := deviceByName(device)
+				if !ok {
+					slog.Warn("远程设置：设备不在列表里", "device", device)
+					return
+				}
+				// 先记目标再开窗口：窗口没开时前端 mount 后自己来取；
+				// 窗口已开时前端收到事件来取（同一个值，取一个清一个）。
+				lanlinkSvc.SetRemoteSettingsTarget(dev.ID)
 				if err := windowManager.Open("settings"); err != nil {
 					slog.Error("托盘打开设置窗口失败", "err", err)
 				}

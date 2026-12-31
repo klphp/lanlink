@@ -39,6 +39,7 @@ func TestBuildMenuOrderAndLabels(t *testing.T) {
 		"我的共享目录",
 		"---",
 		"打开设置…",
+		"远程设置",
 		"查看共享剪贴板内容",
 		"打开截图保存目录",
 		"---",

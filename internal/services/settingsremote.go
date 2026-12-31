@@ -39,13 +39,9 @@ func mapRemoteSettingsError(err error) error {
 	}
 	msg := err.Error()
 	for _, k := range known {
-		if !strings.Contains(msg, k.Error()) {
-			continue
+		if strings.Contains(msg, k.Error()) {
+			return wrapKey(k, err)
 		}
-		if strings.HasPrefix(msg, k.Error()) {
-			return err
-		}
-		return fmt.Errorf("%w: %v", k, err)
 	}
 	return err
 }

@@ -77,8 +77,10 @@ type Model struct {
 	// ControlModes 设备名 → 当前键鼠控制模式（只用于菜单打勾，其它包不解释它）。
 	ControlModes map[string]string
 
-	OnOpenSettings  func()
-	OnOpenSharedDir func(dir string)
+	OnOpenSettings func()
+	// OnRemoteSettings 选中「远程设置」子菜单里的某台设备时触发（传设备名）。
+	OnRemoteSettings func(device string)
+	OnOpenSharedDir  func(dir string)
 	// OnControlDevice 选中某台设备 + 某种模式时触发（模式取 ControlMode* 之一）。
 	OnControlDevice func(device string, mode string)
 	OnCaptureScreen func(device string)
@@ -100,6 +102,7 @@ const (
 	LabelSharedDirs        = "我的共享目录"
 	LabelOpenScreenshotDir = "打开截图保存目录"
 	LabelOpenSettings      = "打开设置…"
+	LabelRemoteSettings    = "远程设置"
 	LabelViewClipboard     = "查看共享剪贴板内容"
 	LabelQuit              = "退出 LanLink"
 )
@@ -153,6 +156,12 @@ func BuildMenu(m Model) []Item {
 			Action:  m.OnOpenSettings,
 		},
 		{
+			Label:      LabelRemoteSettings,
+			Enabled:    hasDevices,
+			HasSubmenu: true,
+			Children:   remoteSettingsItems(m.Devices, m.OnRemoteSettings),
+		},
+		{
 			Label:   LabelViewClipboard,
 			Enabled: m.ClipboardEnabled && m.OnViewClipboard != nil,
 			Action:  m.OnViewClipboard,
@@ -186,6 +195,24 @@ func deviceItems(devices []Device, cb func(string)) []Item {
 		label := deviceLabel(d)
 		item := Item{Label: label, Enabled: true}
 		if cb != nil {
+			item.Action = func() { cb(name) }
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// remoteSettingsItems 生成「远程设置」子菜单：每台已配对设备一项，
+// 离线设备也列出但置灰（deviceLabel 已括注「（离线）」）。
+func remoteSettingsItems(devices []Device, cb func(string)) []Item {
+	if len(devices) == 0 {
+		return nil
+	}
+	out := make([]Item, 0, len(devices))
+	for _, d := range devices {
+		name := d.Name
+		item := Item{Label: deviceLabel(d), Enabled: d.Online}
+		if cb != nil && d.Online {
 			item.Action = func() { cb(name) }
 		}
 		out = append(out, item)
