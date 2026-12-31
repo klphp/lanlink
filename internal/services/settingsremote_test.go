@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/klphp/lanlink/internal/discovery"
 	"github.com/klphp/lanlink/internal/pair"
 	"github.com/klphp/lanlink/internal/settings"
 )
@@ -280,5 +281,21 @@ func TestRemoteSettingsUnknownDevice(t *testing.T) {
 	}
 	if err := svc.RemoteSetSettings("", map[string]any{"deviceName": "x"}); !errors.Is(err, ErrDeviceNotPaired) {
 		t.Fatalf("空设备 ID RemoteSetSettings 应回 err.pair.notPaired，得到 %v", err)
+	}
+}
+
+// ⑦ 已配对但离线：读、改都回 err.device.offline，不去拨号。
+func TestRemoteSettingsDeviceOffline(t *testing.T) {
+	svc, _, nodeID := settingsTestPair(t, settings.ConfigModeFollow, func() string {
+		return settings.OpPermissionAllow
+	})
+	// 发现层存在但没发现这台设备 → 视为离线。
+	svc.disc = discovery.New(nil, discovery.Options{OwnID: "本机"})
+
+	if _, err := svc.RemoteGetSettings(nodeID); !errors.Is(err, ErrDeviceOffline) {
+		t.Fatalf("离线设备 RemoteGetSettings 应回 err.device.offline，得到 %v", err)
+	}
+	if err := svc.RemoteSetSettings(nodeID, map[string]any{"deviceName": "x"}); !errors.Is(err, ErrDeviceOffline) {
+		t.Fatalf("离线设备 RemoteSetSettings 应回 err.device.offline，得到 %v", err)
 	}
 }

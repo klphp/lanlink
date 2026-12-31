@@ -39,6 +39,7 @@ func TestBuildMenuOrderAndLabels(t *testing.T) {
 		"我的共享目录",
 		"---",
 		"打开设置…",
+		"远程设置",
 		"查看共享剪贴板内容",
 		"打开截图保存目录",
 		"---",
@@ -339,5 +340,54 @@ func TestBuildMenuControlNoActiveMode(t *testing.T) {
 		if md.Checked {
 			t.Errorf("没有在跑控制时 %q 不应打勾", md.Label)
 		}
+	}
+}
+
+// 远程设置子菜单：列已配对设备（离线也列但置灰），点在线设备回调传对名字。
+func TestBuildMenuRemoteSettings(t *testing.T) {
+	// 无设备：子菜单存在但置灰、无子项
+	m0 := BuildMenu(Model{})
+	it0, ok := findItem(m0, LabelRemoteSettings)
+	if !ok {
+		t.Fatalf("缺少菜单项 %q", LabelRemoteSettings)
+	}
+	if it0.Enabled {
+		t.Error("没有已配对设备时 远程设置 应置灰")
+	}
+	if len(it0.Children) != 0 {
+		t.Errorf("没有设备时子项应为空，得到 %d 项", len(it0.Children))
+	}
+
+	// 有设备：在线可点、离线置灰且括注（离线）
+	var got []string
+	m := BuildMenu(Model{
+		Devices: []Device{
+			{Name: "卧室-Mac", Online: true},
+			{Name: "书房-PC", Online: false},
+		},
+		OnRemoteSettings: func(device string) { got = append(got, device) },
+	})
+	it, ok := findItem(m, LabelRemoteSettings)
+	if !ok {
+		t.Fatalf("缺少菜单项 %q", LabelRemoteSettings)
+	}
+	if !it.Enabled {
+		t.Error("有设备时 远程设置 应可点")
+	}
+	if len(it.Children) != 2 {
+		t.Fatalf("子项应有 2 台设备，得到 %d", len(it.Children))
+	}
+	if it.Children[0].Label != "卧室-Mac" || !it.Children[0].Enabled {
+		t.Errorf("在线设备项不对：%+v", it.Children[0])
+	}
+	if it.Children[1].Label != "书房-PC（离线）" || it.Children[1].Enabled {
+		t.Errorf("离线设备项应括注离线且置灰：%+v", it.Children[1])
+	}
+	it.Children[0].Action()
+	if len(got) != 1 || got[0] != "卧室-Mac" {
+		t.Errorf("点在线设备应回调纯名字，得到 %v", got)
+	}
+	if it.Children[1].Action != nil {
+		t.Error("离线设备项不该有动作")
 	}
 }

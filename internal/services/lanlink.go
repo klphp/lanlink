@@ -106,6 +106,9 @@ type LanlinkService struct {
 	// autoStart 开机自启动的注册 / 卸载（main 构造后 AttachAutoStart 挂上）。
 	// 注入回调而不是直接调包，是因为它要写系统登录项，测试得能替换。
 	autoStart func(enabled bool) error
+
+	// remoteTarget 托盘「远程设置」选中的目标设备（前端 mount/收到事件时取走）。
+	remoteTarget remoteTargetState
 }
 
 // AttachAutoStart 挂上开机自启动的注册 / 卸载回调（main 构造后调用）。
