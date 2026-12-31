@@ -245,8 +245,13 @@ func (p *Pairing) serveConn(raw net.Conn) {
 		p.writeResp(tc, pairingResponse{Code: ErrBadCode.Error(), Error: "invalid json"})
 		return
 	}
-	if req.Op != "pair" {
+	if req.Op != "pair" && req.Op != OpTrust {
 		p.writeResp(tc, pairingResponse{Code: ErrBadCode.Error(), Error: "unknown op: " + req.Op})
+		return
+	}
+	if req.Op == OpTrust {
+		// 自动信任握手：不校验配对码，公钥以 TLS 客户端证书为准。
+		p.serveTrust(tc, raw, pub, req)
 		return
 	}
 	if err := p.checkCode(req.Code); err != nil {

@@ -26,6 +26,8 @@ type Peer struct {
 	PubKey   string    `json:"pubKey"` // Ed25519 公钥，base64 标准编码
 	Addr     string    `json:"addr"`
 	PairedAt time.Time `json:"pairedAt"`
+	// Source 这条记录怎么来的：manual（配对码）或 auto（自动信任）；旧文件没有该字段，读出为空按 manual 算。
+	Source string `json:"source,omitempty"`
 }
 
 // Key 解出配对记录里的公钥字节。
@@ -163,6 +165,63 @@ func (p *Peers) Add(peer Peer) error {
 	next := p.cloneLocked()
 	next[peer.ID] = peer
 	return p.writeLocked(next)
+}
+
+// SourceManual / SourceAuto 配对记录来源（写进 peers.json 的 source 字段，旧文件没有该字段按 manual 读）。
+const (
+	SourceManual = "manual"
+	SourceAuto   = "auto"
+)
+
+// Trust 自动信任（TOFU）写入：该 ID 没有记录时直接新增（source=auto）；
+// 已有记录且公钥相同 → 只更新名称/地址（不动 PairedAt），返回 added=false；
+// 已有记录但公钥不同 → 拒绝并返回 ErrKeyChanged，不覆盖原记录。
+func (p *Peers) Trust(peer Peer) (added bool, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.corrupt != nil {
+		return false, fmt.Errorf("配对记录文件已损坏，拒绝写入（原文件保持原样）：%w", p.corrupt)
+	}
+	if strings.TrimSpace(peer.ID) == "" {
+		return false, errors.New("配对记录缺少 id")
+	}
+	key, err := peer.Key()
+	if err != nil {
+		return false, err
+	}
+	next := p.cloneLocked()
+	if old, ok := p.m[peer.ID]; ok {
+		oldKey, kerr := old.Key()
+		if kerr != nil || !oldKey.Equal(key) {
+			return false, fmt.Errorf("%w：设备 %s 报上来的公钥与已信任记录不一致", ErrKeyChanged, peer.ID)
+		}
+		if peer.Name == "" {
+			peer.Name = old.Name
+		}
+		if peer.Addr == "" {
+			peer.Addr = old.Addr
+		}
+		peer.PairedAt = old.PairedAt
+		if peer.Source == "" {
+			peer.Source = old.Source
+		}
+		if peer == old {
+			return false, nil
+		}
+		next[peer.ID] = peer
+		return false, p.writeLocked(next)
+	}
+	if peer.PairedAt.IsZero() {
+		peer.PairedAt = time.Now().UTC()
+	}
+	if peer.Source == "" {
+		peer.Source = SourceAuto
+	}
+	next[peer.ID] = peer
+	if err := p.writeLocked(next); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // Remove 删除一条配对记录（不存在不算错）。
