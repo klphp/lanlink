@@ -278,7 +278,7 @@ func main() {
 					// trust 握手，双方各自写 peers.json。自己（同 ID）跳过，已信任跳过，
 					// 同一设备 15 秒内只试一次，并发上限 8 —— 100 台设备也不会一下开一堆连接。
 					autoTrust := pair.NewAutoTrust(ident, pstore, pair.AutoTrustOptions{
-						Name: devName, TrustPort: pserver.Port(), Logger: slog.Default(),
+						Name: devName, TrustPort: pserver.Port(), PairPort: svcPairPort, Logger: slog.Default(),
 					})
 					consider := func(peers []discovery.Peer) {
 						for _, p := range peers {

@@ -59,6 +59,8 @@ type pairingRequest struct {
 	Name string `json:"name"`
 	// TrustPort 发起方可信通道的实际监听端口（对端据此记地址）。
 	TrustPort int `json:"trustPort,omitempty"`
+	// PairPort 发起方配对端口的实际监听端口（对端据此记进 peers.json，供存活探测）。
+	PairPort int `json:"pairPort,omitempty"`
 }
 
 // pairingResponse 一行 JSON 配对响应。

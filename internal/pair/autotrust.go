@@ -44,6 +44,8 @@ type AutoTrustOptions struct {
 	Name string
 	// TrustPort 本机可信通道实际监听端口。
 	TrustPort int
+	// PairPort 本机配对端口实际监听端口（随 trust 请求告诉对方，写进对方 peers.json）。
+	PairPort int
 	// Retry 同一设备两次尝试的最小间隔；<=0 用 DefaultTrustRetry。
 	Retry  time.Duration
 	Logger *slog.Logger
@@ -57,9 +59,11 @@ type AutoTrust struct {
 	peers *Peers
 	name  string
 	trust int
-	retry time.Duration
-	log   *slog.Logger
-	now   func() time.Time
+	// pairPort 本机配对端口实际监听端口（随 trust 请求告诉对方，写进对方 peers.json）。
+	pairPort int
+	retry    time.Duration
+	log      *slog.Logger
+	now      func() time.Time
 
 	mu       sync.Mutex
 	last     map[string]time.Time
@@ -70,7 +74,7 @@ type AutoTrust struct {
 // NewAutoTrust 构造自动信任器。
 func NewAutoTrust(ident *Identity, peers *Peers, opts AutoTrustOptions) *AutoTrust {
 	a := &AutoTrust{
-		ident: ident, peers: peers, name: opts.Name, trust: opts.TrustPort,
+		ident: ident, peers: peers, name: opts.Name, trust: opts.TrustPort, pairPort: opts.PairPort,
 		retry: opts.Retry, log: opts.Logger, now: opts.Now,
 		last: map[string]time.Time{}, inflight: map[string]bool{},
 		sem: make(chan struct{}, maxConcurrentTrust),
@@ -158,12 +162,13 @@ func (a *AutoTrust) Consider(ctx context.Context, id, name, host string, pairPor
 //
 // 返回对方记录与「是否新写入」（false = 之前已信任，仅更新了地址）。
 func (a *AutoTrust) TrustOnce(ctx context.Context, addr, wantID string) (Peer, bool, error) {
-	return TrustAt(ctx, addr, a.ident, a.peers, a.name, a.trust, wantID)
+	return TrustAt(ctx, addr, a.ident, a.peers, a.name, a.trust, a.pairPort, wantID)
 }
 
 // TrustAt 向 addr（host:pairport）发起一次 trust 握手，双方各自写入 peers.json。
 // 对端必须是跑着配对端口（Pairing）的 LanLink。
-func TrustAt(ctx context.Context, addr string, ident *Identity, peers *Peers, name string, localTrustPort int, wantID string) (Peer, bool, error) {
+// localPairPort 是本机配对端口实际监听端口（>0 时随请求告诉对方，对方记进 peers.json 的 pairPort）。
+func TrustAt(ctx context.Context, addr string, ident *Identity, peers *Peers, name string, localTrustPort, localPairPort int, wantID string) (Peer, bool, error) {
 	cert, err := selfSignedCert(ident, time.Now())
 	if err != nil {
 		return Peer{}, false, fmt.Errorf("客户端生成证书失败：%w", err)
@@ -202,7 +207,7 @@ func TrustAt(ctx context.Context, addr string, ident *Identity, peers *Peers, na
 		return Peer{}, false, fmt.Errorf("%w: 对端证书公钥类型不支持", ErrPairRemote)
 	}
 
-	req := pairingRequest{Op: OpTrust, ID: ident.ID, Name: name, TrustPort: localTrustPort}
+	req := pairingRequest{Op: OpTrust, ID: ident.ID, Name: name, TrustPort: localTrustPort, PairPort: localPairPort}
 	b, err := json.Marshal(req)
 	if err != nil {
 		return Peer{}, false, err
@@ -238,10 +243,11 @@ func TrustAt(ctx context.Context, addr string, ident *Identity, peers *Peers, na
 		trustPort = resp.TrustPort
 	}
 	peer := Peer{
-		ID:     resp.ID,
-		Name:   resp.Name,
-		PubKey: base64.StdEncoding.EncodeToString(pub),
-		Addr:   net.JoinHostPort(host, strconv.Itoa(trustPort)),
+		ID:       resp.ID,
+		Name:     resp.Name,
+		PubKey:   base64.StdEncoding.EncodeToString(pub),
+		Addr:     net.JoinHostPort(host, strconv.Itoa(trustPort)),
+		PairPort: resp.PairPort,
 	}
 	added, err := peers.Trust(peer)
 	if err != nil {
@@ -281,10 +287,11 @@ func (p *Pairing) serveTrust(tc *tls.Conn, raw net.Conn, pub ed25519.PublicKey, 
 		addr = net.JoinHostPort(host, strconv.Itoa(port))
 	}
 	peer := Peer{
-		ID:     req.ID,
-		Name:   req.Name,
-		PubKey: base64.StdEncoding.EncodeToString(pub),
-		Addr:   addr,
+		ID:       req.ID,
+		Name:     req.Name,
+		PubKey:   base64.StdEncoding.EncodeToString(pub),
+		Addr:     addr,
+		PairPort: req.PairPort,
 	}
 	added, err := p.peers.Trust(peer)
 	if err != nil {
@@ -306,5 +313,6 @@ func (p *Pairing) serveTrust(tc *tls.Conn, raw net.Conn, pub ed25519.PublicKey, 
 		Name:      p.name,
 		PubKey:    base64.StdEncoding.EncodeToString(p.ident.PublicKey),
 		TrustPort: p.trust,
+		PairPort:  p.Port(),
 	})
 }
