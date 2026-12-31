@@ -36,11 +36,11 @@ func TestBuildMenuOrderAndLabels(t *testing.T) {
 		"键盘鼠标控制",
 		"截取对方屏幕",
 		"发送文件…",
-		"共享目录",
-		"在访达中打开共享目录",
+		"我的共享目录",
 		"---",
 		"打开设置…",
 		"查看共享剪贴板内容",
+		"打开截图保存目录",
 		"---",
 		"退出 LanLink",
 	}
@@ -101,11 +101,14 @@ func TestBuildMenuNoDevicesDisablesDeviceItems(t *testing.T) {
 	}
 	dir, _ := findItem(m, LabelSharedDirs)
 	if dir.Enabled {
-		t.Error("0 条共享目录时 共享目录 应置灰")
+		t.Error("0 条共享目录时 我的共享目录 应置灰")
 	}
-	open, _ := findItem(m, LabelOpenSharedDir)
-	if open.Enabled {
-		t.Error("0 条共享目录时 在访达中打开共享目录 应置灰")
+	if _, ok := findItem(m, "在访达中打开共享目录"); ok {
+		t.Error("「在访达中打开共享目录」应已删除")
+	}
+	shot, _ := findItem(m, LabelOpenScreenshotDir)
+	if shot.Enabled {
+		t.Error("未给截图目录时 打开截图保存目录 应置灰")
 	}
 	cb, _ := findItem(m, LabelViewClipboard)
 	if cb.Enabled {
@@ -141,9 +144,12 @@ func TestBuildMenuSharedDirs(t *testing.T) {
 		SharedDirs:      []string{"~/Work/lanlink-demo", "~/Pictures/screenshots"},
 		OnOpenSharedDir: func(d string) { opened = d },
 	})
+	if LabelSharedDirs != "我的共享目录" {
+		t.Errorf("共享目录菜单标题 = %q，期望 我的共享目录", LabelSharedDirs)
+	}
 	it, _ := findItem(m, LabelSharedDirs)
 	if !it.Enabled {
-		t.Error("有共享目录时 共享目录 应可点")
+		t.Error("有共享目录时 我的共享目录 应可点")
 	}
 	if len(it.Children) != 2 {
 		t.Fatalf("共享目录子菜单应 2 项，得到 %d", len(it.Children))
@@ -152,13 +158,33 @@ func TestBuildMenuSharedDirs(t *testing.T) {
 	if opened != "~/Work/lanlink-demo" {
 		t.Errorf("点第一项应回传第一个目录，得到 %q", opened)
 	}
-	open, _ := findItem(m, LabelOpenSharedDir)
-	if !open.Enabled {
-		t.Error("有共享目录时 在访达中打开共享目录 应可点")
+	if _, ok := findItem(m, "在访达中打开共享目录"); ok {
+		t.Error("「在访达中打开共享目录」应已删除，只保留 我的共享目录 二级菜单")
 	}
-	open.Action()
-	if opened != "~/Work/lanlink-demo" {
-		t.Errorf("在访达中打开应回传第一个目录，得到 %q", opened)
+}
+
+// 托盘「打开截图保存目录」：有目录且给了回调才可点，点它回传该目录。
+func TestBuildMenuOpenScreenshotDir(t *testing.T) {
+	var got string
+	m := BuildMenu(Model{
+		ScreenshotDir:       "/Users/alice/Pictures/lanlink/screenshots",
+		OnOpenScreenshotDir: func(d string) { got = d },
+	})
+	it, ok := findItem(m, LabelOpenScreenshotDir)
+	if !ok {
+		t.Fatalf("缺少菜单项 %q", LabelOpenScreenshotDir)
+	}
+	if !it.Enabled {
+		t.Error("有截图目录时 打开截图保存目录 应可点")
+	}
+	it.Action()
+	if got != "/Users/alice/Pictures/lanlink/screenshots" {
+		t.Errorf("点它应回传截图目录，得到 %q", got)
+	}
+	// 没给目录（或没给回调）时置灰
+	m2 := BuildMenu(Model{OnOpenScreenshotDir: func(string) {}})
+	if it2, _ := findItem(m2, LabelOpenScreenshotDir); it2.Enabled {
+		t.Error("目录为空时 打开截图保存目录 应置灰")
 	}
 }
 

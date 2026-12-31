@@ -177,6 +177,23 @@ export function PickReceiveDir(): $CancellablePromise<string> {
 }
 
 /**
+ * PickScreenshotDir 弹出系统目录选择框，返回选中的截图保存位置（口径同 PickSharedDir）。
+ */
+export function PickScreenshotDir(): $CancellablePromise<string> {
+    return $Call.ByID(4060572736);
+}
+
+/**
+ * PickSendFiles 弹出多选文件框，返回选中的文件绝对路径列表。
+ * 
+ * 用户取消返回 (nil, nil)。托盘菜单（accessory 形态）里弹对话框必须挂到当前
+ * 窗口（AttachToWindow），否则不前置 —— 与 pickDirectory 同一处理。
+ */
+export function PickSendFiles(): $CancellablePromise<string[] | null> {
+    return $Call.ByID(1612890326);
+}
+
+/**
  * PickSharedDir 弹出系统目录选择框，返回选中的目录（家目录内 ~/ 写法，家目录外为本机绝对路径）。
  * 
  * 用户取消返回 ("", nil)，界面不报错。对话框依赖 Wails 应用已就绪：

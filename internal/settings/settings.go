@@ -86,7 +86,7 @@ func Default() Settings {
 		OpPermission:     OpPermissionAllow,
 		ClipboardLimit:   99,
 		DeviceName:       "",
-		ReceiveDir:       DefaultReceiveDir,
+		ReceiveDir:       DefaultReceiveDir(),
 		ScreenshotDir:    DefaultScreenshotDir(),
 		ScreenshotFormat: FormatPNG,
 		AutoStart:        false,
@@ -95,11 +95,38 @@ func Default() Settings {
 
 // 默认目录（家目录内写法）。
 const (
-	DefaultReceiveDir = "~/Downloads/LanLink"
+	// legacyReceiveDir 是 Windows 上旧版本写进文件的 mac 写法默认值。
+	legacyReceiveDir = "~/Downloads/LanLink"
+
+	darwinReceiveDir = "~/Downloads/LanLink"
 
 	darwinScreenshotDir  = "~/Library/Application Support/lanlink/screenshots"
 	windowsScreenshotDir = "~/Pictures/lanlink/screenshots"
 )
+
+// DefaultReceiveDir 按运行平台返回默认接收目录。
+// Windows 用系统「下载」Known Folder 下的 LanLink（下载目录被重定向到别的盘时
+// 跟着走），取不到时回落 ~/Downloads/LanLink；其它平台固定家目录内写法。
+func DefaultReceiveDir() string { return defaultReceiveDir(runtime.GOOS, platformDownloadsDir) }
+
+func defaultReceiveDir(goos string, knownDownloads func() string) string {
+	if goos == "windows" {
+		if d := strings.TrimSpace(knownDownloads()); d != "" {
+			// 不用 filepath.Join：这个函数在非 Windows 上也被测试调用，
+			// Join 会用当前平台的分隔符，把 Windows 路径拼成混合斜杠。
+			return strings.TrimRight(d, `\/`) + `\` + "LanLink"
+		}
+	}
+	return darwinReceiveDir
+}
+
+// isLegacyReceiveDir 判断值是不是旧版本在 Windows 上写进去的 mac 写法默认值
+// （~/Downloads/LanLink）。只有当平台默认已变成别的绝对路径时才算旧值。
+func isLegacyReceiveDir(goos, v, platformDefault string) bool {
+	return goos == "windows" &&
+		strings.TrimSpace(v) == legacyReceiveDir &&
+		platformDefault != legacyReceiveDir
+}
 
 // DefaultScreenshotDir 按运行平台返回默认截屏目录。
 func DefaultScreenshotDir() string { return defaultScreenshotDir(runtime.GOOS) }
@@ -327,6 +354,8 @@ type Store struct {
 
 	// goos 运行平台覆盖（测试用）；空 = runtime.GOOS。
 	goos string
+	// knownDownloads 系统下载目录（测试注入用）；nil = platformDownloadsDir。
+	knownDownloads func() string
 
 	// 内存中的当前值（上一次成功读到的值，或默认值）。
 	cur    Settings
@@ -461,7 +490,25 @@ func (s *Store) refreshLocked() error {
 			return fmt.Errorf("把旧截屏目录改成本平台默认失败：%w", werr)
 		}
 	}
+	// Windows 上 receiveDir 恰好还是旧默认 ~/Downloads/LanLink 时，
+	// 改成系统「下载」目录下的 LanLink 并写回；用户改过的值不动。
+	if def := s.platformReceiveDir(); isLegacyReceiveDir(s.goos, s.cur.ReceiveDir, def) {
+		s.cur.ReceiveDir = def
+		if werr := s.writeLocked(s.cur, cloneExtras(s.extras)); werr != nil {
+			return fmt.Errorf("把旧接收目录改成本平台默认失败：%w", werr)
+		}
+	}
 	return nil
+}
+
+// platformReceiveDir 按 Store 的运行平台（含测试注入的 goos / knownDownloads）
+// 给出默认接收目录。
+func (s *Store) platformReceiveDir() string {
+	fn := s.knownDownloads
+	if fn == nil {
+		fn = platformDownloadsDir
+	}
+	return defaultReceiveDir(s.goos, fn)
 }
 
 // writeLocked 原子写盘并更新内存状态。调用方须持锁。

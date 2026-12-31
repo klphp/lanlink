@@ -3,6 +3,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -446,5 +447,69 @@ func TestLegacyMacScreenshotDirKeptOutsideWindows(t *testing.T) {
 	}
 	if got.ScreenshotDir != "~/Library/Application Support/lanlink/screenshots" {
 		t.Fatalf("darwin 上应保持原值，得到 %q", got.ScreenshotDir)
+	}
+}
+
+// 接收目录默认值按平台：Windows 用系统「下载」Known Folder 下的 LanLink，
+// 其它平台固定 ~/Downloads/LanLink；取不到 Known Folder 时回落家目录写法。
+func TestReceiveDirDefaultPerPlatform(t *testing.T) {
+	win := func() string { return `C:\Users\alice\Downloads` }
+	if got := defaultReceiveDir("windows", win); got != `C:\Users\alice\Downloads\LanLink` {
+		t.Fatalf("windows 默认接收目录 = %q", got)
+	}
+	if got := defaultReceiveDir("windows", func() string { return "" }); got != "~/Downloads/LanLink" {
+		t.Fatalf("Known Folder 取不到时应回落 ~/Downloads/LanLink，得到 %q", got)
+	}
+	if got := defaultReceiveDir("darwin", win); got != "~/Downloads/LanLink" {
+		t.Fatalf("darwin 默认接收目录 = %q", got)
+	}
+}
+
+// Windows 上旧值恰好是 ~/Downloads/LanLink 时迁移成平台默认并写回；
+// 用户自己改过的值不动。
+func TestLegacyReceiveDirMigratesOnWindows(t *testing.T) {
+	cases := []struct {
+		name    string
+		written string
+		want    string
+	}{
+		{"旧默认迁移", `~/Downloads/LanLink`, `D:\Downloads\LanLink`},
+		{"自定义值不动", `/Volumes/Data/inbox`, `/Volumes/Data/inbox`},
+		{"家目录内自定义不动", `~/Desktop/inbox`, `~/Desktop/inbox`},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			st, dir := newStore(t)
+			st.goos = "windows"
+			st.knownDownloads = func() string { return `D:\Downloads` }
+			path := filepath.Join(dir, fileName)
+			// written 里含反斜杠，按 JSON 字符串转义后再写文件。
+			writeFile(t, path, `{"receiveDir":`+strconv.Quote(c.written)+`}`)
+			got, err := st.Get()
+			if err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			if got.ReceiveDir != c.want {
+				t.Fatalf("receiveDir = %q，期望 %q", got.ReceiveDir, c.want)
+			}
+			if !strings.Contains(readFile(t, path), strconv.Quote(c.want)) {
+				t.Fatalf("期望写回文件的值 %q 不在文件里：%s", c.want, readFile(t, path))
+			}
+		})
+	}
+}
+
+// 非 Windows 平台不迁移 receiveDir。
+func TestLegacyReceiveDirKeptOutsideWindows(t *testing.T) {
+	st, dir := newStore(t)
+	st.goos = "darwin"
+	path := filepath.Join(dir, fileName)
+	writeFile(t, path, `{"receiveDir":"~/Downloads/LanLink"}`)
+	got, err := st.Get()
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.ReceiveDir != "~/Downloads/LanLink" {
+		t.Fatalf("darwin 上应保持原值，得到 %q", got.ReceiveDir)
 	}
 }
