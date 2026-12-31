@@ -218,6 +218,17 @@ export function RemoteDisplays(deviceID: string): $CancellablePromise<$models.Di
 }
 
 /**
+ * RemoteGetSettings 读设备 node 的当前设置（可信通道 settings.get）。
+ * 
+ * 对方自己把关：操作权限 = 禁止回 err.settings.remoteDenied；
+ * 配置修改权限 != 跟随回 err.settings.notFollow。
+ * 未配对回 err.pair.notPaired，不在线回 err.device.offline。
+ */
+export function RemoteGetSettings(node: string): $CancellablePromise<settings$0.Settings> {
+    return $Call.ByID(4222869779, node);
+}
+
+/**
  * RemoteListDir 列出设备 node 上共享目录 dirID（对方共享根）内 relPath 下的目录项。
  * relPath 留空 = 共享根目录。
  */
@@ -230,6 +241,18 @@ export function RemoteListDir(node: string, dirID: string, relPath: string): $Ca
  */
 export function RemoteReadFile(node: string, dirID: string, relPath: string): $CancellablePromise<string | null> {
     return $Call.ByID(681810100, node, dirID, relPath);
+}
+
+/**
+ * RemoteSetSettings 改设备 node 的设置（可信通道 settings.set）。
+ * 
+ * patch 的键是 settings 的 JSON 字段名（receiveDir / screenshotDir /
+ * screenshotFormat / deviceName / clipboardLimit）；配置修改权限、操作权限
+ * 以及任何不在白名单里的键都会被对方回绝并带回 err.settings.fieldNotAllowed。
+ * 取值校验由对方复用本机 UpdateSettings 的那一套。
+ */
+export function RemoteSetSettings(node: string, patch: { [_ in string]?: any } | null): $CancellablePromise<void> {
+    return $Call.ByID(852069519, node, patch);
 }
 
 /**
