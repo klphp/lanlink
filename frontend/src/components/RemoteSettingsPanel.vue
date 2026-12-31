@@ -2,10 +2,9 @@
 /**
  * 远程模式下的设置表单：改的是那台设备的设置（走可信通道 settings.get / settings.set）。
  *
- * 只放后端白名单里的五项（见 internal/settings/remote.go 的 remoteWhitelist）：
- * 接收目录、截图目录、截图格式、设备名、剪贴板条数。配置修改权限 / 操作权限 /
- * 开机自启动等只有在那台设备本机才能改，这里一概不出现。
- *
+ * 只放后端白名单里的三项（见 internal/settings/remote.go 的 remoteWhitelist）：
+ * 设备名、接收目录、截图目录。截图格式（固定 png）、剪贴板条数（固定 99）、
+ * 配置修改权限 / 操作权限 / 开机自启动等都不在这里出现。
  * 读写口径：
  *   · 进面板先 RemoteGetSettings 拉一次，表单以后端返回为准，不拿本机设置顶替；
  *   · 保存时只把改动过的字段组成 patch 送 RemoteSetSettings，没碰过的字段不覆盖；
@@ -35,16 +34,12 @@ const savedMsg = ref("");
 const original = ref<Settings | null>(null);
 /** 表单里的草稿 */
 const draft = ref<Settings | null>(null);
-/** 只允许远程改的五个字段。 */
+/** 只允许远程改的三个字段（其余字段后端一律拒绝，带上就整单失败）。 */
 type RemotePatch = {
   receiveDir?: string;
   screenshotDir?: string;
-  screenshotFormat?: string;
   deviceName?: string;
-  clipboardLimit?: number;
 };
-
-const formats = ["png", "jpeg"] as const;
 
 function buildPatch(): RemotePatch {
   const o = original.value;
@@ -53,13 +48,7 @@ function buildPatch(): RemotePatch {
   if (!o || !d) return patch;
   if (d.receiveDir !== o.receiveDir) patch.receiveDir = d.receiveDir;
   if (d.screenshotDir !== o.screenshotDir) patch.screenshotDir = d.screenshotDir;
-  if (d.screenshotFormat !== o.screenshotFormat) {
-    patch.screenshotFormat = d.screenshotFormat;
-  }
   if (d.deviceName !== o.deviceName) patch.deviceName = d.deviceName;
-  if (Number(d.clipboardLimit) !== Number(o.clipboardLimit)) {
-    patch.clipboardLimit = Number(d.clipboardLimit);
-  }
   return patch;
 }
 
@@ -241,49 +230,6 @@ watch(
           @pick="onPickedDir"
           @cancel="closePicker"
         />
-
-        <!-- 截图格式 -->
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="min-w-0 flex-1">
-            <div class="text-sm font-medium">
-              {{ t("settings.remoteSettings.screenshotFormat") }}
-            </div>
-          </div>
-          <div class="inline-flex shrink-0 rounded-md border border-border p-0.5">
-            <button
-              v-for="f in formats"
-              :key="f"
-              type="button"
-              class="shrink-0 whitespace-nowrap rounded px-3 py-1 text-xs transition-colors disabled:opacity-50"
-              :class="
-                draft.screenshotFormat === f
-                  ? 'bg-primary text-primary-foreground'
-                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground'
-              "
-              :disabled="saving"
-              @click="draft.screenshotFormat = f"
-            >
-              {{ f.toUpperCase() }}
-            </button>
-          </div>
-        </div>
-
-        <!-- 剪贴板历史条数 -->
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="min-w-0 flex-1">
-            <label class="text-sm font-medium" for="remote-clipboard-limit">
-              {{ t("settings.remoteSettings.clipboardLimit") }}
-            </label>
-          </div>
-          <input
-            id="remote-clipboard-limit"
-            v-model.number="draft.clipboardLimit"
-            type="number"
-            step="1"
-            class="w-24 shrink-0 rounded-md border border-border bg-background px-2 py-1 text-xs"
-            :disabled="saving"
-          />
-        </div>
       </div>
 
       <!-- 保存 -->

@@ -118,8 +118,6 @@ export const zhCN: Record<string, string> = {
   "settings.remoteSettings.choose": "选择设备",
   "settings.remoteSettings.title": "可远程修改的设置",
   "settings.remoteSettings.note": "保存后写到那台设备上；权限与开机自启动只能在它本机改。",
-  "settings.remoteSettings.screenshotFormat": "截图格式",
-  "settings.remoteSettings.clipboardLimit": "剪贴板历史条数",
   "settings.remoteSettings.save": "保存到那台设备",
   "settings.remoteSettings.saving": "保存中…",
   "settings.remoteSettings.saved": "已保存",

@@ -107,8 +107,6 @@ export const enUS: Record<string, string> = {
   "settings.remoteSettings.choose": "Choose a device",
   "settings.remoteSettings.title": "Settings you can change remotely",
   "settings.remoteSettings.note": "Saving writes to that device; permissions and launch at login can only be changed on it.",
-  "settings.remoteSettings.screenshotFormat": "Screenshot format",
-  "settings.remoteSettings.clipboardLimit": "Clipboard history size",
   "settings.remoteSettings.save": "Save to that device",
   "settings.remoteSettings.saving": "Saving…",
   "settings.remoteSettings.saved": "Saved",
