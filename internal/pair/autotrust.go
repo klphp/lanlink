@@ -100,7 +100,8 @@ func (a *AutoTrust) Consider(ctx context.Context, id, name, host string, pairPor
 		return
 	}
 	if pairPort <= 0 {
-		pairPort = DefaultPairingPort
+		// 没有对方的实际配对端口就不连：不拿默认常量去猜（端口现由系统分配）。
+		return
 	}
 	now := a.now()
 	a.mu.Lock()

@@ -34,8 +34,9 @@ func (c *peerCaller) Call(ctx context.Context, op string, in any, out any) error
 	if addr == "" {
 		return fmt.Errorf("%s：设备 %s 没有地址", ErrRemoteFailed, c.peer.ID)
 	}
-	if !strings.Contains(addr, ":") {
-		addr = addr + ":" + fmt.Sprint(pair.DefaultPort)
+	// 出站优先按已通过身份校验的发现列表解析最新实际端口，找不到再回退记录地址。
+	if resolved := pair.ResolveTrustAddr(c.peer); resolved != "" {
+		addr = resolved
 	}
 	resp, cerr := pair.Call(ctx, addr, c.ident, c.peer, pair.Request{Op: op, Body: body})
 	if strings.TrimSpace(resp.Error) != "" {

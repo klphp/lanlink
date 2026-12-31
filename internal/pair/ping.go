@@ -425,6 +425,10 @@ func Call(ctx context.Context, addr string, ident *Identity, peer Peer, req Requ
 	}
 	d := tls.Dialer{NetDialer: &net.Dialer{Timeout: ioTimeout}, Config: cfg}
 
+	// 出站优先按「已通过身份校验的发现列表」解析最新 host:实际端口；
+	// 发现里没有才回退配对记录里保存的地址。
+	addr = resolveAddrByPeer(addr, peer)
+
 	dctx, cancel := context.WithTimeout(ctx, ioTimeout)
 	defer cancel()
 	conn, err := d.DialContext(dctx, "tcp", addr)

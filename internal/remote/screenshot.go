@@ -521,8 +521,8 @@ func PeerAddr(p pair.Peer) (string, error) {
 	if raw == "" {
 		return "", fmt.Errorf("%w：配对记录 %s 没有地址", ErrNoAddr, p.ID)
 	}
-	if _, _, err := net.SplitHostPort(raw); err == nil {
-		return raw, nil
+	if got := pair.ResolveTrustAddr(p); got != "" {
+		return got, nil
 	}
 	return net.JoinHostPort(raw, strconv.Itoa(pair.DefaultPort)), nil
 }

@@ -422,6 +422,12 @@ func (s *LanlinkService) ListDevices() []Device {
 	}
 	seen := make(map[string]bool)
 	if s.disc != nil {
+		// 立刻发起一轮主动查询（Discovery.Probe 自带 2 秒节流），不等下一个 mDNS 周期。
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			s.disc.Probe(ctx)
+		}()
 		for _, p := range s.disc.List() {
 			seen[p.ID] = true
 			out = append(out, Device{
