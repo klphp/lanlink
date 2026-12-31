@@ -33,15 +33,18 @@ func TestBuildMenuOrderAndLabels(t *testing.T) {
 	want := []string{
 		"LanLink · 在线 · 0 台设备",
 		"---",
+		// 对方组
 		"键盘鼠标控制",
-		"截取对方屏幕",
+		"屏幕截图",
 		"发送文件…",
-		"我的共享目录",
-		"---",
-		"打开设置…",
+		"共享目录",
 		"远程设置",
-		"查看共享剪贴板内容",
+		"---",
+		// 己方组
+		"我的共享目录",
 		"打开截图保存目录",
+		"查看剪贴板内容",
+		"设置选项",
 		"---",
 		"退出 LanLink",
 	}
@@ -51,6 +54,69 @@ func TestBuildMenuOrderAndLabels(t *testing.T) {
 	for i := range want {
 		if got[i] != want[i] {
 			t.Errorf("第 %d 项 = %q，期望 %q", i, got[i], want[i])
+		}
+	}
+}
+
+// 菜单结构逐项断言：分组分隔线、每项是否有子菜单、Enabled 口径。
+// 对方组：键盘鼠标控制 ▸ / 屏幕截图 ▸ / 发送文件… ▸ / 共享目录 ▸ / 远程设置 ▸
+// 己方组：我的共享目录 ▸ / 打开截图保存目录 / 查看剪贴板内容 / 设置选项
+func TestBuildMenuGroupsAndStructure(t *testing.T) {
+	m := BuildMenu(Model{
+		OnlineCount:         1,
+		Devices:             []Device{{Name: "MacBook-Pro", Online: true}},
+		SharedDirs:          []string{"/tmp/demo"},
+		ScreenshotDir:       "/tmp/shot",
+		ClipboardEnabled:    true,
+		OnOpenSettings:      func() {},
+		OnViewClipboard:     func() {},
+		OnOpenScreenshotDir: func(string) {},
+		OnQuit:              func() {},
+	})
+	type row struct {
+		label   string
+		sub     bool
+		enabled bool
+	}
+	want := []row{
+		{"LanLink · 在线 · 1 台设备", false, false},
+		{"---", false, false},
+		{"键盘鼠标控制", true, true},
+		{"屏幕截图", true, true},
+		{"发送文件…", true, true},
+		{"共享目录", true, true},
+		{"远程设置", true, true},
+		{"---", false, false},
+		{"我的共享目录", true, true},
+		{"打开截图保存目录", false, true},
+		{"查看剪贴板内容", false, true},
+		{"设置选项", false, true},
+		{"---", false, false},
+		{"退出 LanLink", false, true},
+	}
+	if len(m) != len(want) {
+		t.Fatalf("菜单项数 %d，期望 %d", len(m), len(want))
+	}
+	for i, w := range want {
+		it := m[i]
+		if w.label == "---" {
+			if !it.IsSeparator {
+				t.Errorf("第 %d 项应是分隔线，得到 %+v", i, it)
+			}
+			continue
+		}
+		if it.IsSeparator {
+			t.Errorf("第 %d 项 %q 不应是分隔线", i, w.label)
+			continue
+		}
+		if it.Label != w.label {
+			t.Errorf("第 %d 项 = %q，期望 %q", i, it.Label, w.label)
+		}
+		if it.HasSubmenu != w.sub {
+			t.Errorf("%q 的 HasSubmenu = %v，期望 %v", w.label, it.HasSubmenu, w.sub)
+		}
+		if it.Enabled != w.enabled {
+			t.Errorf("%q 的 Enabled = %v，期望 %v", w.label, it.Enabled, w.enabled)
 		}
 	}
 }
