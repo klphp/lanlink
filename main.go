@@ -163,6 +163,14 @@ func main() {
 	} else {
 		svcSharedStore = sharedStore
 		slog.Info("共享目录已就绪", "path", sharedStore.Path())
+		// 首次启动（shared.json 文件不存在）自动开一份默认共享目录
+		// （家目录下 LanLink，权限可改），免去用户手工添加；文件已存在一律不动，
+		// 用户删掉的目录不会被自动加回来。失败只记日志，不挡启动。
+		if seedErr := sharedStore.EnsureDefault(); seedErr != nil {
+			slog.Warn("默认共享目录未能自动创建，可在设置页手工添加", "err", seedErr)
+		} else {
+			slog.Info("默认共享目录已就绪", "path", shared.DefaultSharePath)
+		}
 	}
 
 	if deviceID, err := discovery.LoadOrCreateDeviceID(""); err != nil {
