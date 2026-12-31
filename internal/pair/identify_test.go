@@ -1,12 +1,16 @@
 package pair
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
+	"log/slog"
 	"net"
 	"path/filepath"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -326,4 +330,151 @@ func TestVerifierCacheKeyedByFullTriple(t *testing.T) {
 	if _, _, ok := v.Lookup(ident.ID); ok {
 		t.Fatal("三元组不匹配后旧条应被淘汰")
 	}
+}
+
+// lockedBuf 并发安全日志缓冲：校验在后台 goroutine 写日志，测试线程读它。
+type lockedBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// newLogCapture 返回一个把日志写进缓冲的 logger，用于断言 warn 文案。
+func newLogCapture() (*slog.Logger, *lockedBuf) {
+	buf := &lockedBuf{}
+	h := slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelDebug})
+	return slog.New(h), buf
+}
+
+// 已配对 id 声明 pport=0：不得降级放行（否则绕过公钥锚冒充已配对设备）。
+func TestVerifierPairedNoPairPortNotDegraded(t *testing.T) {
+	real, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "real"))
+	if err != nil {
+		t.Fatalf("身份：%v", err)
+	}
+	client, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "cli"))
+	if err != nil {
+		t.Fatalf("客户端身份：%v", err)
+	}
+	ps, err := OpenPeers(t.TempDir())
+	if err != nil {
+		t.Fatalf("打开 peers：%v", err)
+	}
+	if err := ps.Add(Peer{ID: real.ID, Name: "real", PubKey: encodePub(real.PublicKey), Addr: "10.0.0.1:47531"}); err != nil {
+		t.Fatalf("写 peers：%v", err)
+	}
+	lg, buf := newLogCapture()
+	v := NewVerifier(client, ps, lg)
+
+	if v.Allow(real.ID, "127.0.0.1", 47531, 0) {
+		t.Fatal("已配对 id 且 pport=0 不应放行")
+	}
+	if _, _, ok := v.Lookup(real.ID); ok {
+		t.Fatal("已配对 id 的 pport=0 条目不应进 ok 表")
+	}
+	if !strings.Contains(buf.String(), "已配对设备未广播配对端口") {
+		t.Fatalf("warn 文案未命中，日志：%s", buf.String())
+	}
+	// 未配对的新设备同样条件仍要降级放行（TOFU 不被堵死）。
+	ps2, err := OpenPeers(t.TempDir())
+	if err != nil {
+		t.Fatalf("打开 peers2：%v", err)
+	}
+	v2 := NewVerifier(client, ps2, nil)
+	if !v2.Allow("x-no-pport-unpaired", "127.0.0.1", 47531, 0) {
+		t.Fatal("未配对 id 的 pport=0 应降级放行")
+	}
+}
+
+// 已配对 id 且对方答 unknown op（旧版本）：不得降级放行，条目丢弃并记 warn。
+func TestVerifierPairedUnsupportedIdentifyNotDegraded(t *testing.T) {
+	srvIdent, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "srv"))
+	if err != nil {
+		t.Fatalf("服务端身份：%v", err)
+	}
+	client, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "cli"))
+	if err != nil {
+		t.Fatalf("客户端身份：%v", err)
+	}
+	port := startUnknownOpServer(t, srvIdent)
+
+	ps, err := OpenPeers(t.TempDir())
+	if err != nil {
+		t.Fatalf("打开 peers：%v", err)
+	}
+	// 已配对记录：这个 id 是 peers.json 里的设备。
+	if err := ps.Add(Peer{ID: srvIdent.ID, Name: "old-paired", PubKey: encodePub(srvIdent.PublicKey), Addr: "10.0.0.1:47531"}); err != nil {
+		t.Fatalf("写 peers：%v", err)
+	}
+	lg, buf := newLogCapture()
+	v := NewVerifier(client, ps, lg)
+	if waitAllow(v, srvIdent.ID, "127.0.0.1", 47531, port, 3*time.Second) {
+		t.Fatal("已配对 id 且对方不认 identify 不应降级放行")
+	}
+	if _, _, ok := v.Lookup(srvIdent.ID); ok {
+		t.Fatal("已配对 id 降级条目不应进 ok 表")
+	}
+	if !strings.Contains(buf.String(), "已配对设备不支持身份校验") {
+		t.Fatalf("warn 文案未命中，日志：%s", buf.String())
+	}
+
+	// 同一个旧版服务、未配对的新 id 仍要降级放行（现有行为不变）。
+	v2 := NewVerifier(client, nil, nil)
+	if waitAllow(v2, "old-unpaired", "127.0.0.1", 47531, port, 4*time.Second) {
+		// 放行成功才算通过
+	} else {
+		t.Fatal("未配对 id 遇旧版本仍应降级放行")
+	}
+	if h, tp, ok := v2.Lookup("old-unpaired"); !ok || h != "127.0.0.1" || tp != 47531 {
+		t.Fatalf("降级放行后 Lookup 得 %s:%d ok=%v", h, tp, ok)
+	}
+}
+
+// startUnknownOpServer 起一个旧版本行为的配对端口：TLS 握手后回 unknown op: identify。
+func startUnknownOpServer(t *testing.T, srvIdent *Identity) int {
+	t.Helper()
+	cert, err := selfSignedCert(srvIdent, time.Now())
+	if err != nil {
+		t.Fatalf("服务端证书：%v", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("监听：%v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				tc := tls.Server(c, &tls.Config{
+					Certificates: []tls.Certificate{cert},
+					ClientAuth:   tls.RequireAnyClientCert,
+					MinVersion:   tls.VersionTLS13,
+				})
+				_ = tc.SetDeadline(time.Now().Add(5 * time.Second))
+				if err := tc.Handshake(); err != nil {
+					return
+				}
+				buf := make([]byte, 4096)
+				_, _ = tc.Read(buf)
+				_, _ = tc.Write([]byte(`{"ok":false,"code":"err.pair.badCode","error":"unknown op: identify"}` + "\n"))
+			}(c)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
 }
