@@ -251,6 +251,7 @@ export const zhCN: Record<string, string> = {
   "err.shared.pathEscape": "这个路径指向了共享目录之外，已被拒绝。",
   "err.shared.accessDenied": "这个共享目录的权限不允许这次操作。",
   "err.mount.unsupported": "这个系统版本还不支持把对方的共享目录挂到文件管理器。",
+  "err.mount.failed": "挂载共享目录失败：{detail}",
   "err.shared.permissionDenied": "本机操作权限为禁止，这次共享请求被拒绝了。",
   "err.shared.badRequest": "请求内容不完整，这次共享操作被拒绝了。",
   "err.shared.pickFailed": "打开目录选择框失败了，稍后再试。",

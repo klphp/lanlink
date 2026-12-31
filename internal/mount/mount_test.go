@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/klphp/lanlink/internal/shared"
@@ -197,5 +198,69 @@ func TestOpenFailsWithClearErrorWhenMountFails(t *testing.T) {
 	}
 	if runtime.GOOS != "darwin" {
 		t.Skip("")
+	}
+}
+
+// 同一 (设备, 目录) 两个 goroutine 同时 Open：只起一个服务、只 mount 一次，
+// 两个调用都拿到同一个挂载点（P1-1：之前锁内查 byKey 后立刻解锁，两边都查不到
+// 会各起一个服务、重复挂载，后到的还会把先挂的卸掉，留下孤儿 server/ln）。
+func TestOpenConcurrentSameKeyMountsOnce(t *testing.T) {
+	if !Supported() {
+		t.Skip("只在 macOS 跑真 mount_webdav")
+	}
+	m := New(t.TempDir())
+	// 挂载脚本睡 150ms，保证第二个 goroutine 在第一个还没写完 byKey 时进来。
+	dir := t.TempDir()
+	slow := filepath.Join(dir, "slow.sh")
+	logFile := filepath.Join(dir, "calls.log")
+	script := fmt.Sprintf("#!/bin/sh\nsleep 0.15\necho \"$@\" >> %q\nexit 0\n", logFile)
+	if err := os.WriteFile(slow, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	m.mountCmd = slow
+	m.umountCmd, _ = fakeScript(t, "umount")
+	var openMu sync.Mutex
+	opened := 0
+	m.openCmd = func(string) error { openMu.Lock(); opened++; openMu.Unlock(); return nil }
+
+	const n = 2
+	type res struct {
+		info MountInfo
+		err  error
+	}
+	got := make(chan res, n)
+	start := make(chan struct{})
+	for i := 0; i < n; i++ {
+		go func() {
+			<-start
+			info, err := m.Open("dev1", "~/LanLink", FileSystemOptions{Remote: fakeRemote{}, Access: "rw"})
+			got <- res{info, err}
+		}()
+	}
+	close(start)
+	var first res
+	for i := 0; i < n; i++ {
+		r := <-got
+		if r.err != nil {
+			t.Fatalf("并发 Open 失败：%v", r.err)
+		}
+		if i == 0 {
+			first = r
+		} else if r.info.MountPoint != first.info.MountPoint || r.info.URL != first.info.URL {
+			t.Fatalf("并发 Open 应复用同一挂载，得到 %+v vs %+v", r.info, first.info)
+		}
+	}
+	b, _ := os.ReadFile(logFile)
+	if mounts := strings.Count(string(b), "\n"); mounts != 1 {
+		t.Fatalf("同一 key 并发 Open 只应 mount 1 次，实际 %d 次", mounts)
+	}
+	if m.Count() != 1 {
+		t.Fatalf("挂载表应只有 1 条，得到 %d", m.Count())
+	}
+	openMu.Lock()
+	gotOpened := opened
+	openMu.Unlock()
+	if gotOpened != n {
+		t.Fatalf("每个调用都应打开一次挂载点，应 %d 次，得到 %d", n, gotOpened)
 	}
 }

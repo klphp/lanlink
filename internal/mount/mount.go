@@ -54,8 +54,13 @@ type mounted struct {
 
 // Manager 管理本机的挂载表（同一 (设备, 目录) 只挂一次）。
 type Manager struct {
-	mu       sync.Mutex
-	byKey    map[string]*mounted
+	mu    sync.Mutex
+	byKey map[string]*mounted
+	// opening 正在挂载中的 key → 完成通道。同一 key 的并发 Open 只有一个真正去做
+	// （起服务、MkdirAll、mount_webdav），其余等它完成后复查 byKey 复用结果；
+	// 否则两次并发会各起一个 HTTP 服务、重复 mount 同一挂载点，后到的还会把
+	// 先挂的卸掉，留下一条孤儿的 server/ln 永不 Close。
+	opening  map[string]*opening
 	mounts   map[string]*mounted // 挂载点 → 挂载
 	dataDir  string
 	mountCmd string
@@ -73,6 +78,7 @@ func key(deviceID, dir string) string { return deviceID + "\x00" + dir }
 func New(dataDir string) *Manager {
 	return &Manager{
 		byKey:    map[string]*mounted{},
+		opening:  map[string]*opening{},
 		mounts:   map[string]*mounted{},
 		dataDir:  dataDir,
 		mountCmd: "/sbin/mount_webdav",
@@ -117,10 +123,23 @@ func sanitize(s string) string {
 	return b.String()
 }
 
+// opening 一条正在挂载中的记录：done 关闭后 info / err 可读（两者在 close 前写入，
+// 等待方拿到 <-done 之后读它们有 happens-before 保证）。
+type opening struct {
+	done chan struct{}
+	info MountInfo
+	err  error
+}
+
 // Open 挂载（或复用已有挂载）并打开挂载点。
 //
 // 同一 (设备, 目录) 已经挂过就直接 open，不重复起服务、不重复挂；
 // 挂载点存在但不是我们挂的（上次崩了留下的）先 unmount 再重挂。
+//
+// 并发：同一个 key 只允许一个调用真正去挂（m.opening 登记），其余调用等它完成后
+// 复用结果（成功 → 打开同一挂载点；失败 → 原样拿到同一个错误）。没有这层，
+// 连点两次会各起一个 HTTP 服务、重复 mount 同一挂载点，后到的还会把先挂的卸掉，
+// 先挂那次的 server/ln 就成孤儿永不 Close。
 func (m *Manager) Open(deviceID, dir string, opts FileSystemOptions) (MountInfo, error) {
 	if !Supported() {
 		return MountInfo{}, ErrUnsupported
@@ -130,13 +149,46 @@ func (m *Manager) Open(deviceID, dir string, opts FileSystemOptions) (MountInfo,
 	if had, ok := m.byKey[k]; ok {
 		info := had.info
 		m.mu.Unlock()
-		if err := m.openCmd(info.MountPoint); err != nil {
-			return info, fmt.Errorf("打开已挂载目录失败：%w", err)
-		}
-		return info, nil
+		return m.reopen(info)
 	}
+	if op, busy := m.opening[k]; busy {
+		m.mu.Unlock()
+		<-op.done
+		if op.err != nil {
+			return MountInfo{}, op.err
+		}
+		return m.reopen(op.info)
+	}
+	op := &opening{done: make(chan struct{})}
+	m.opening[k] = op
 	m.mu.Unlock()
 
+	info, err := m.mountNew(deviceID, dir, k, opts)
+	m.mu.Lock()
+	op.info, op.err = info, err
+	delete(m.opening, k)
+	close(op.done)
+	m.mu.Unlock()
+	if err != nil {
+		return MountInfo{}, err
+	}
+	if err := m.openCmd(info.MountPoint); err != nil {
+		// 挂上了但打开失败：保持挂载（用户还能从 Finder 进），把错误带回去。
+		return info, fmt.Errorf("已挂载但打开挂载点失败：%w", err)
+	}
+	return info, nil
+}
+
+// reopen 打开一个已经挂好的挂载点。
+func (m *Manager) reopen(info MountInfo) (MountInfo, error) {
+	if err := m.openCmd(info.MountPoint); err != nil {
+		return info, fmt.Errorf("打开已挂载目录失败：%w", err)
+	}
+	return info, nil
+}
+
+// mountNew 真正起服务 + mount_webdav 挂载那一段（只在 Open 抢到 key 时调用一次）。
+func (m *Manager) mountNew(deviceID, dir, k string, opts FileSystemOptions) (MountInfo, error) {
 	fs := webdavfs.New(opts.Remote, opts.Access)
 	token, user, pass, err := randomToken()
 	if err != nil {
@@ -189,11 +241,6 @@ func (m *Manager) Open(deviceID, dir string, opts FileSystemOptions) (MountInfo,
 	m.byKey[k] = rec
 	m.mounts[mp] = rec
 	m.mu.Unlock()
-
-	if err := m.openCmd(mp); err != nil {
-		// 挂上了但打开失败：保持挂载（用户还能从 Finder 进），把错误带回去。
-		return info, fmt.Errorf("已挂载但打开挂载点失败：%w", err)
-	}
 	return info, nil
 }
 

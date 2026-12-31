@@ -3,10 +3,9 @@ package main
 import (
 	"context"
 	"log/slog"
-	"os"
-	"strings"
 	"sync"
 
+	"github.com/klphp/lanlink/internal/i18n"
 	"github.com/klphp/lanlink/internal/mount"
 	"github.com/klphp/lanlink/internal/services"
 	"github.com/klphp/lanlink/internal/shared"
@@ -158,17 +157,10 @@ func syncRemoteMounts(devices []services.Device) {
 	}
 }
 
-// mountDialogText 选一句用户能看懂的话（按当前语言环境：中文环境给中文，其余给英文）。
-func mountDialogText(zh, en string) string {
-	for _, k := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
-		if strings.Contains(strings.ToLower(os.Getenv(k)), "zh") {
-			return zh
-		}
-	}
-	return en
-}
-
 // showMountUnsupported Windows（本版不挂载）点目录项时给一句明确提示。
+//
+// 文案只发 i18n 键（见 internal/i18n）：Go 侧不内置翻译表，词条在
+// frontend/src/i18n/locales/ 的 zh-CN / en-US 两份文件里。
 func showMountUnsupported() {
 	app := application.Get()
 	if app == nil {
@@ -176,10 +168,7 @@ func showMountUnsupported() {
 	}
 	app.Dialog.Info().
 		SetTitle("LanLink").
-		SetMessage(mountDialogText(
-			"这个版本在 Windows 上还不支持把对方的共享目录挂到资源管理器；请在对方设备的设置页查看共享目录。",
-			"This version can't mount the other device's shared folder on Windows yet; view it from that device's settings page.",
-		)).
+		SetMessage(string(i18n.ErrMountUnsupported)).
 		Show()
 }
 
@@ -191,7 +180,7 @@ func showMountError(err error) {
 	}
 	app.Dialog.Error().
 		SetTitle("LanLink").
-		SetMessage(mountDialogText("挂载共享目录失败：", "Couldn't mount the shared folder: ") + err.Error()).
+		SetMessage(i18n.Err(i18n.ErrMountFailed, err.Error()).Error()).
 		Show()
 }
 
