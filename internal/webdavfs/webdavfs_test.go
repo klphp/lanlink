@@ -3,6 +3,8 @@ package webdavfs
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -22,15 +24,20 @@ type fakeRemote struct {
 	mu    sync.Mutex
 	dirs  map[string]bool
 	files map[string][]byte
+	// deny 某些目录 ListDir 直接返回错误（模拟远端权限拒绝）。
+	deny map[string]error
 }
 
 func newFake() *fakeRemote {
-	return &fakeRemote{dirs: map[string]bool{"": true}, files: map[string][]byte{}}
+	return &fakeRemote{dirs: map[string]bool{"": true}, files: map[string][]byte{}, deny: map[string]error{}}
 }
 
 func (f *fakeRemote) ListDir(_ context.Context, rel string) ([]shared.FileEntry, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err, ok := f.deny[rel]; ok {
+		return nil, err
+	}
 	if !f.dirs[rel] {
 		return nil, os.ErrNotExist
 	}
@@ -370,6 +377,44 @@ func TestStatAndDirListing(t *testing.T) {
 		t.Fatalf("PROPFIND 应 207，得到 %d", resp.StatusCode)
 	}
 	resp.Body.Close()
+}
+
+// 远端某个子目录权限拒绝时，PROPFIND Depth:1 不应整棵树失败：
+// 207 仍返回、正常条目仍在、响应体里不出现 500（x/net/webdav 会 SkipDir 跳过错项）。
+func TestPropfindSkipsPermissionDeniedChild(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+	}{
+		{"windows-access-denied", errors.New("读目录 E:\\System Volume Information 失败：Access is denied.")},
+		{"ops-denied-key", fmt.Errorf("%w：对方设备（Windows）的操作权限为禁止", shared.ErrPermissionDenied)},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			remote := newFake()
+			remote.files["a.txt"] = []byte("hello")
+			remote.dirs["System Volume Information"] = true
+			remote.deny["System Volume Information"] = c.err
+			srv := newServer(remote, AccessReadOnly)
+			defer srv.Close()
+
+			resp := do(t, srv, "PROPFIND", "/tok/", "", map[string]string{"Depth": "1"})
+			defer resp.Body.Close()
+			body, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatalf("读响应体失败：%v", err)
+			}
+			if resp.StatusCode != http.StatusMultiStatus {
+				t.Fatalf("PROPFIND 应 207，得到 %d；body=%s", resp.StatusCode, body)
+			}
+			if strings.Contains(string(body), "Internal Server Error") || strings.Contains(string(body), "500") {
+				t.Fatalf("响应体不应含 500：%s", body)
+			}
+			if !strings.Contains(string(body), "a.txt") {
+				t.Fatalf("正常条目 a.txt 应在 propstat 里：%s", body)
+			}
+		})
+	}
 }
 
 // withSnapshot 让 FS 直接用成交量；这里只是换个构造姿势，保持签名一致。

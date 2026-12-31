@@ -14,6 +14,7 @@ package webdavfs
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -108,12 +109,18 @@ func infoOf(e shared.FileEntry) os.FileInfo {
 
 var rootInfo = entryInfo{name: "/", dir: true}
 
-// mapErr 把远端的「路径越界 / 不存在」映射成 os 的错误，其余（权限拒绝等）原样带回。
+// mapErr 把远端的「路径越界 / 不存在 / 权限拒绝」映射成 os 的错误，其余原样带回。
+// 权限拒绝必须映射成 os.ErrPermission：x/net/webdav 的 handlePropfindError 只对
+// errors.Is(err, os.ErrPermission) 或 *os.PathError 跳过错项，否则 207 响应已写出后
+// 又追加 500，客户端列目录就报 I/O error（典型来源：Windows 的 System Volume Information）。
 func mapErr(op, name string, err error) error {
 	if err == nil {
 		return nil
 	}
 	msg := err.Error()
+	if errors.Is(err, os.ErrPermission) || isPermissionText(msg) {
+		return &os.PathError{Op: op, Path: name, Err: os.ErrPermission}
+	}
 	if strings.Contains(msg, shared.ErrPathEscape.Error()) || strings.Contains(msg, shared.ErrBadPath.Error()) {
 		return &os.PathError{Op: op, Path: name, Err: os.ErrNotExist}
 	}
@@ -121,6 +128,23 @@ func mapErr(op, name string, err error) error {
 		return &os.PathError{Op: op, Path: name, Err: os.ErrNotExist}
 	}
 	return err
+}
+
+// isPermissionText 认远端传回来的权限拒绝文案（对端报错过通道后只剩字符串，错误类型丢了）。
+func isPermissionText(msg string) bool {
+	low := strings.ToLower(msg)
+	for _, s := range []string{
+		shared.ErrPermissionDenied.Error(),
+		"permission denied",
+		"access is denied",
+		"拒绝访问",
+		"操作权限为禁止",
+	} {
+		if strings.Contains(low, strings.ToLower(s)) {
+			return true
+		}
+	}
+	return false
 }
 
 // findEntry 在父目录里找 rel（Stat / OpenFile 读的底座）。
