@@ -267,6 +267,17 @@ export function RemoteListDir(node: string, dirID: string, relPath: string): $Ca
 }
 
 /**
+ * RemoteListDirs 列出设备 node 上的一个目录（可信通道 settings.listDir）。
+ * 
+ * 只回子目录名与路径信息，不回文件名、大小、内容；path 空 = 对方家目录。
+ * 两道门与远端读写设置相同（对方操作权限禁止 / 配置修改权限不是跟随即回绝）；
+ * 路径不存在回 err.remote.noSuchDir，不是目录回 err.remote.notDir。
+ */
+export function RemoteListDirs(node: string, path: string): $CancellablePromise<settings$0.DirListing> {
+    return $Call.ByID(347945258, node, path);
+}
+
+/**
  * RemoteReadFile 读回设备 node 上共享目录 dirID 内 relPath 的整个文件（分块读，口径同 shared.Client）。
  */
 export function RemoteReadFile(node: string, dirID: string, relPath: string): $CancellablePromise<string | null> {
