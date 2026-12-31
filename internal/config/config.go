@@ -156,6 +156,20 @@ type Window struct {
 	Resizable   *bool `yaml:"resizable"`
 	Singleton   bool  `yaml:"singleton"`
 	AlwaysOnTop bool  `yaml:"alwaysOnTop"`
+
+	// OverFullScreen 让窗口也能出现在别的全屏应用之上（并可被拉到当前 Space）。
+	//
+	// 不设时窗口只能呆在自己那个 Space 里：macOS 上 Wails 默认
+	// CollectionBehavior=0 等价于 FullScreenPrimary，别的应用全屏时窗口被
+	// 压在后面看不见。
+	//
+	//	macOS    CollectionBehavior = CanJoinAllSpaces|FullScreenAuxiliary，
+	//	         WindowLevel = floating（AppKit 里「浮动工具窗口」，压在全屏层之上）
+	//	Windows  AlwaysOnTop（置顶，压住全屏窗口）
+	//
+	// 只给「任何时候呼出来都要看得见」的工具窗口用（如剪贴板历史）。
+	OverFullScreen bool `yaml:"overFullScreen"`
+
 	// Position 按主屏工作区定位到角落（bottom-right / bottom-left / top-right / top-left）。
 	// 空 = 用 Wails 默认位置。坐标由 Go 侧按主屏 work area 算，前端不负责。
 	Position string `yaml:"position"`

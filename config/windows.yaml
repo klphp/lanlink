@@ -62,6 +62,10 @@ windows:
     frameless: true
     resizable: true
     singleton: true
+    # 在全屏应用之上也要能看见：macOS 走 CollectionBehavior(CanJoinAllSpaces|
+    # FullScreenAuxiliary)+floating 层级，Windows 走置顶。不配的话全屏应用
+    # 一开，这个窗口就被压在它那个 Space 后面拉不出来。
+    overFullScreen: true
 
   # 关于窗口：固定尺寸、不可调整
   about:
