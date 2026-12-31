@@ -625,9 +625,9 @@ func main() {
 			application.NewService(&services.WindowService{}), // 当前窗口控制
 			application.NewService(&window.ServiceProvider{}), // 多窗口管理
 			application.NewService(&services.AppService{Config: cfg, Server: srv}),
-			application.NewService(updateSvc),  // 自更新（下面后置绑定 Manager）
-			application.NewService(aiSvc),      // AI（下面后置绑定 Manager 与 app）
-			application.NewService(lanlinkSvc), // Lanlink 领域（设置/设备/剪贴板/发送文件）
+			application.NewService(updateSvc),                                        // 自更新（下面后置绑定 Manager）
+			application.NewService(aiSvc),                                            // AI（下面后置绑定 Manager 与 app）
+			application.NewService(lanlinkSvc),                                       // Lanlink 领域（设置/设备/剪贴板/发送文件）
 			application.NewService(services.NewInputControlService(svcInputControl)), // 受控浮窗（停止控制）
 		},
 		Assets: application.AssetOptions{
@@ -723,7 +723,7 @@ func main() {
 
 	// 窗口管理器需要 app 实例，所以放在 New 之后
 	windowManager := window.NewManager(app, cfg.Windows)
-	wmRef.Store(windowManager) // 供单实例回调激活主窗口
+	wmRef.Store(windowManager)     // 供单实例回调激活主窗口
 	controlWM.Store(windowManager) // 受控浮窗的开关回调经它
 
 	// 受控态机的 ticker（3 秒无事件关浮窗 / 10 秒自动解除暂停）。
@@ -749,8 +749,11 @@ func main() {
 		trayApp      *tray.Tray
 		trayDisplays = map[string][]tray.Display{} // 设备名 → 已取到的显示器列表
 		// controlModes 设备名 → 当前选中的键鼠控制模式（tray.ControlMode* 之一）。
-		// 只用于托盘菜单打勾，本卡不做真正的捕获/转发链路。
 		controlModes = map[string]string{}
+		// controlModeIDs 设备名 → 设备 ID（按 ID 清理勾时反查用，和 controlModes 同写同删）。
+		controlModeIDs = map[string]string{}
+		// controlError 最近一次「键鼠控制未开始」的原因（空 = 没有失败）；托盘状态行显示它。
+		controlError = ""
 		trayMu       sync.Mutex
 	)
 
@@ -761,6 +764,23 @@ func main() {
 			}
 		}
 		return services.Device{}, false
+	}
+
+	// clearControlByID 按设备 ID 清掉托盘上那台设备的键鼠控制勾（调用方须已持 trayMu）。
+	//
+	// 不按设备名删也不靠 ListDevices 反查：名字只是托盘菜单项的显示键，设备离线后
+	// ListDevices 里可能查不到它，按名字删就会留下一个收不回的勾。所以启动时把
+	// 设备名 → 设备 ID 记在 controlModeIDs 里，清理时按 ID 反查名字。
+	clearControlByID := func(id string) {
+		if id == "" {
+			return
+		}
+		for name, cid := range controlModeIDs {
+			if cid == id {
+				delete(controlModes, name)
+				delete(controlModeIDs, name)
+			}
+		}
 	}
 
 	captureNow := func(deviceID, displayID, deviceName string) {
@@ -820,6 +840,7 @@ func main() {
 		for k, v := range controlModes {
 			controlCopy[k] = v
 		}
+		ctrlErr := controlError
 		trayMu.Unlock()
 		// 截图保存目录：settings 里是 ~/ 写法，展开成绝对路径给「打开截图保存目录」用。
 		var screenshotDir string
@@ -834,6 +855,7 @@ func main() {
 			SharedDirs:       sharedDirs,
 			ScreenshotDir:    screenshotDir,
 			ControlModes:     controlCopy,
+			ControlError:     ctrlErr,
 			ClipboardEnabled: true,
 			OnSendFiles: func(device string) {
 				dev, ok := deviceByName(device)
@@ -868,14 +890,42 @@ func main() {
 				}
 			},
 			OnControlDevice: func(device string, mode string) {
-				trayMu.Lock()
-				if mode == tray.ControlModeOff {
-					delete(controlModes, device)
-				} else {
-					controlModes[device] = mode
+				dev, ok := deviceByName(device)
+				if !ok {
+					slog.Warn("键鼠控制：设备不在列表里", "device", device)
+					return
 				}
+				if mode == tray.ControlModeOff {
+					// 按设备 ID 清（不按名字）：名字撞了或设备离线时按名字删会留勾/误删。
+					// 顺手把上次的失败原因清掉，否则原因行会一直挂在托盘上。
+					trayMu.Lock()
+					clearControlByID(dev.ID)
+					controlError = ""
+					trayMu.Unlock()
+					lanlinkSvc.StopControl()
+					slog.Info("键鼠控制已关闭", "device", device)
+					if trayRefreshFn != nil {
+						trayRefreshFn()
+					}
+					return
+				}
+				// 先把控制真正开起来（采集本机键鼠 → input.event），成功才打勾。
+				if err := lanlinkSvc.StartControl(dev.ID, mode); err != nil {
+					slog.Warn("键鼠控制未开始", "device", device, "mode", mode, "err", err)
+					trayMu.Lock()
+					controlError = err.Error()
+					clearControlByID(dev.ID)
+					trayMu.Unlock()
+					if trayRefreshFn != nil {
+						trayRefreshFn()
+					}
+					return
+				}
+				trayMu.Lock()
+				controlModes[device] = mode
+				controlModeIDs[device] = dev.ID
+				controlError = ""
 				trayMu.Unlock()
-				slog.Info("键盘鼠标控制模式已记录（本轮只记录，不做捕获与转发）", "device", device, "mode", mode)
 				if trayRefreshFn != nil {
 					trayRefreshFn()
 				}
@@ -959,6 +1009,23 @@ func main() {
 	trayApp = tray.New(app, buildTrayModel())
 	traySetState = trayApp.SetState
 	trayRefreshFn = func() { trayApp.Refresh(buildTrayModel()) }
+
+	// 控制自己中止（连续发送失败 / 采样器报错）：清掉托盘的勾并把原因挂到状态行。
+	// 主动停止（用户点「关闭」）不会走到这里 —— StopControl 已经改了代次。
+	lanlinkSvc.OnControlEnd(func(st services.ControlState) {
+		if st.Active {
+			return
+		}
+		trayMu.Lock()
+		clearControlByID(st.DeviceID)
+		if st.LastError != "" {
+			controlError = st.LastError
+		}
+		trayMu.Unlock()
+		if trayRefreshFn != nil {
+			trayRefreshFn()
+		}
+	})
 
 	// 调试开关：AUTO_OPEN=settings 启动后自动打开指定窗口。
 	//

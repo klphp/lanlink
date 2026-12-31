@@ -76,6 +76,9 @@ type Model struct {
 	ClipboardEnabled bool
 	// ControlModes 设备名 → 当前键鼠控制模式（只用于菜单打勾，其它包不解释它）。
 	ControlModes map[string]string
+	// ControlError 最近一次键鼠控制没起来的原因（空 = 没有失败）。
+	// 非空时在菜单顶部多出一行不可点的原因行，用户看得见失败而不是只有日志。
+	ControlError string
 
 	OnOpenSettings func()
 	// OnRemoteSettings 选中「远程设置」子菜单里的某台设备时触发（传设备名）。
@@ -95,7 +98,9 @@ type Model struct {
 
 // 菜单文案，按原型托盘菜单逐字照抄。
 const (
-	StatusFormat           = "LanLink · 在线 · %d 台设备"
+	StatusFormat = "LanLink · 在线 · %d 台设备"
+	// ControlErrorFormat 键鼠控制没起来时，状态行下面那行原因的前缀。
+	ControlErrorFormat     = "键盘鼠标控制未开始："
 	LabelControl           = "键盘鼠标控制"
 	LabelCapture           = "截取对方屏幕"
 	LabelSendFiles         = "发送文件…"
@@ -118,13 +123,24 @@ func BuildMenu(m Model) []Item {
 	hasDevices := len(m.Devices) > 0
 	hasDirs := len(m.SharedDirs) > 0
 
-	return []Item{
+	items := []Item{
 		{
 			Label:    fmt.Sprintf(StatusFormat, m.OnlineCount),
 			Enabled:  false,
 			IsStatus: true,
 		},
-		{IsSeparator: true},
+	}
+	// 键鼠控制没起来时多一行原因（用户看得见，不只剩日志）。平时不出现，
+	// 菜单项顺序与原型逐项对齐不受影响。
+	if m.ControlError != "" {
+		items = append(items, Item{
+			Label:    ControlErrorFormat + m.ControlError,
+			Enabled:  false,
+			IsStatus: true,
+		})
+	}
+	return append(items, []Item{
+		Item{IsSeparator: true},
 		{
 			Label:      LabelControl,
 			Enabled:    hasDevices,
@@ -181,7 +197,7 @@ func BuildMenu(m Model) []Item {
 			Enabled: m.OnQuit != nil,
 			Action:  m.OnQuit,
 		},
-	}
+	}...)
 }
 
 // deviceItems 生成设备子菜单：每台设备一项（离线时标注），点它触发 cb(name)。
