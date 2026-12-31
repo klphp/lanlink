@@ -79,7 +79,7 @@ export const zhCN: Record<string, string> = {
   "settings.shared.add": "添加",
   "settings.shared.access.ro": "只读",
   "settings.shared.access.rw": "读写",
-  "settings.shared.access.modify": "可改",
+  "settings.shared.access.modify": "全部",
 
   // ── 设置 · MCP 接口 ──
   "settings.mcp.title": "MCP 接口",
@@ -178,7 +178,7 @@ export const zhCN: Record<string, string> = {
   "err.shared.updateFailed": "共享目录没有保存成功。",
   "err.shared.corrupt": "共享目录的配置文件损坏了，这次改动没有写入。",
   "err.shared.badPath": "这个目录路径用不了：需要是已存在的目录（~/ 开头或绝对路径）。",
-  "err.shared.badAccess": "权限取值不对，只能是只读、读写或可改。",
+  "err.shared.badAccess": "权限取值不对，只能是只读、读写或全部。",
   "err.shared.duplicate": "这个目录已经在共享列表里了。",
   "err.shared.notShared": "这个目录不在共享列表里，可能已被移除，刷新一下再试。",
   "err.shared.pathEscape": "这个路径指向了共享目录之外，已被拒绝。",

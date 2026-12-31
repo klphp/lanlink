@@ -68,7 +68,7 @@ export const enUS: Record<string, string> = {
   "settings.shared.add": "Add",
   "settings.shared.access.ro": "Read-only",
   "settings.shared.access.rw": "Read/write",
-  "settings.shared.access.modify": "Modify",
+  "settings.shared.access.modify": "All",
 
   // ── Settings · MCP interface ──
   "settings.mcp.title": "MCP interface",
@@ -170,7 +170,7 @@ export const enUS: Record<string, string> = {
   "err.shared.updateFailed": "The shared folder change wasn't saved.",
   "err.shared.corrupt": "The shared folder config is damaged; nothing was written this time.",
   "err.shared.badPath": "That folder path can't be used: it must be an existing folder (~/ or an absolute path).",
-  "err.shared.badAccess": "Invalid access value; it must be read-only, read/write or modify.",
+  "err.shared.badAccess": "Invalid access value; it must be read-only, read/write or all.",
   "err.shared.duplicate": "That folder is already in the shared list.",
   "err.shared.notShared": "That folder isn't in the shared list — it may have been removed. Refresh and try again.",
   "err.shared.pathEscape": "That path points outside the shared folder and was refused.",
