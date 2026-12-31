@@ -4,7 +4,7 @@ package mcp
 //
 // 远程路径与第一批一致：走 pair.Call 发一条 JSON，被请求方的 RemoteServer 按本机
 // 「操作权限」先判后再执行（禁止 -> err.mcp.permissionDenied），绝不静默返回空。
-// 通道单行上限 64KB，所以：
+// 通道单行上限见 internal/pair 的 maxLineBytes（32MB），所以：
 //   - fs.get 的远程单次最多返回 MaxRemoteRaw 原始字节（调用方按 offset 续读）；
 //   - fs.put 的远程路径用 phase 分块：begin（建会话 + 临时文件）→ chunk … → commit（校验 + 原子替换）。
 //     commit 前任何失败都会删掉临时文件，不留半个文件。
@@ -13,7 +13,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -23,9 +22,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/klphp/lanlink/internal/chanio"
 )
 
-// fs.put 远程分块的 phase。
+// fs.put 远程分块的 phase（块的 base64 编解码与块大小走 internal/chanio）。
 const (
 	phaseBegin  = "begin"
 	phaseChunk  = "chunk"
@@ -69,7 +70,7 @@ func (s *Service) FSTail(ctx context.Context, in FSTailIn) (FSTailOut, error) {
 }
 
 // FSGet 按字节区间读文件（base64 + sha256 + 剩余字节数）。
-// 跨机时单次返回上限收紧到 MaxRemoteRaw（通道单行 64KB），调用方按 offset 续读。
+// 跨机时单次返回上限收紧到 MaxRemoteRaw（见 internal/pair 单行上限 32MB），调用方按 offset 续读。
 func (s *Service) FSGet(ctx context.Context, in FSGetIn) (FSGetOut, error) {
 	peer, local, err := s.resolve(in.Node)
 	if err != nil {
@@ -90,7 +91,7 @@ func (s *Service) FSGet(ctx context.Context, in FSGetIn) (FSGetOut, error) {
 }
 
 // FSPut 原子写文件（0600，可选 sha256 校验；不符不覆盖）。
-// 跨机时按 phase 分块传（每块 32KB），对端在 commit 前校验大小与 sha256。
+// 跨机时按 phase 分块传（每块 chanio.ChunkSize=32KB），对端在 commit 前校验大小与 sha256。
 func (s *Service) FSPut(ctx context.Context, in FSPutIn) (FSPutOut, error) {
 	peer, local, err := s.resolve(in.Node)
 	if err != nil {
@@ -124,14 +125,14 @@ func (s *Service) FSPut(ctx context.Context, in FSPutIn) (FSPutOut, error) {
 		var x any
 		_ = c.Call(ctx, OpFSPut, fsPutReq{Phase: phaseAbort, PutID: beg.PutID}, &x)
 	}
-	for off := 0; off < len(data); off += MaxRemoteRaw {
-		end := off + MaxRemoteRaw
+	for off := 0; off < len(data); off += chanio.ChunkSize {
+		end := off + chanio.ChunkSize
 		if end > len(data) {
 			end = len(data)
 		}
 		var r fsPutResp
 		if err := c.Call(ctx, OpFSPut, fsPutReq{
-			Phase: phaseChunk, PutID: beg.PutID, Data: base64.StdEncoding.EncodeToString(data[off:end]),
+			Phase: phaseChunk, PutID: beg.PutID, Data: chanio.EncodeChunk(data[off:end]),
 		}, &r); err != nil {
 			abort()
 			return FSPutOut{}, err
@@ -327,7 +328,7 @@ func (r *RemoteServer) putBegin(req fsPutReq) (any, error) {
 }
 
 func (r *RemoteServer) putChunk(req fsPutReq) (any, error) {
-	data, derr := base64.StdEncoding.DecodeString(req.Data)
+	data, derr := chanio.DecodeChunk(req.Data)
 	if derr != nil {
 		return nil, fmt.Errorf("%s：data 不是合法 base64：%v", ErrInvalidArgument, derr)
 	}
