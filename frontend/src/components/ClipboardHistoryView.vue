@@ -12,8 +12,8 @@
  *
  * 所有错误按 tErr / formatError 显示出来，不静默吞掉；每次操作后重拉列表。
  */
-import { computed, onMounted, ref } from "vue";
-import { Copy, Lock, LockOpen, Trash2, AlertCircle } from "@lucide/vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { Copy, CopyCheck, Lock, LockOpen, Trash2, AlertCircle } from "@lucide/vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { Entry } from "../../bindings/github.com/klphp/lanlink/internal/clipboard/models.js";
 import { useI18n } from "../i18n";
@@ -37,6 +37,28 @@ const clearError = ref("");
 // 单行级别的忙碌与错误
 const rowBusy = ref("");
 const rowErrors = ref<Record<string, string>>({});
+
+// 复制成功态：同一时刻只有一条处于成功态，约 1.5 秒后自动清回
+const COPY_OK_MS = 1500;
+const copyOkId = ref("");
+let copyOkTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearCopyOk() {
+  if (copyOkTimer) {
+    clearTimeout(copyOkTimer);
+    copyOkTimer = null;
+  }
+  copyOkId.value = "";
+}
+
+function markCopied(id: string) {
+  clearCopyOk();
+  copyOkId.value = id;
+  copyOkTimer = setTimeout(() => {
+    copyOkId.value = "";
+    copyOkTimer = null;
+  }, COPY_OK_MS);
+}
 
 const lockedCount = computed(
   () => entries.value.filter((e) => e.locked).length,
@@ -101,6 +123,7 @@ async function toggleLock(e: Entry) {
 async function copyEntry(e: Entry) {
   if (rowBusy.value) return;
   rowBusy.value = e.id;
+  clearCopyOk();
   setRowError(e.id, "");
   keptNotice.value = "";
   try {
@@ -122,6 +145,7 @@ async function copyEntry(e: Entry) {
     } else {
       await navigator.clipboard.writeText(e.text ?? "");
     }
+    markCopied(e.id);
   } catch (err) {
     console.warn("[clipboard] 复制失败", err);
     setRowError(e.id, t("clipboard.copyFailed"));
@@ -204,6 +228,10 @@ onMounted(async () => {
   loading.value = true;
   await Promise.all([loadLimit(), loadList()]);
   loading.value = false;
+});
+
+onUnmounted(() => {
+  clearCopyOk();
 });
 </script>
 
@@ -372,13 +400,21 @@ onMounted(async () => {
           <div class="flex shrink-0 flex-wrap items-center gap-1.5">
             <button
               type="button"
-              class="shrink-0 rounded-md border border-border p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-              :title="t('clipboard.copy')"
-              :aria-label="t('clipboard.copy')"
+              class="shrink-0 whitespace-nowrap rounded-md border p-1.5 transition-colors disabled:opacity-50"
+              :class="
+                copyOkId === e.id
+                  ? 'border-primary bg-primary/10 text-primary'
+                  : 'border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+              "
+              :title="copyOkId === e.id ? t('clipboard.copied') : t('clipboard.copy')"
+              :aria-label="
+                copyOkId === e.id ? t('clipboard.copied') : t('clipboard.copy')
+              "
               :disabled="rowBusy === e.id"
               @click="copyEntry(e)"
             >
-              <Copy class="size-4 shrink-0" />
+              <CopyCheck v-if="copyOkId === e.id" class="size-4 shrink-0" />
+              <Copy v-else class="size-4 shrink-0" />
             </button>
             <button
               type="button"

@@ -158,6 +158,7 @@ export const enUS: Record<string, string> = {
   "clipboard.remove": "Delete",
   "clipboard.copy": "Copy",
   "clipboard.copyFailed": "Couldn't copy this entry to the clipboard.",
+  "clipboard.copied": "Copied",
   "clipboard.kindText": "Text",
   "clipboard.kindImage": "Image",
   "clipboard.imageAlt": "Clipboard image",
