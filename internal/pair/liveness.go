@@ -167,10 +167,11 @@ func (l *Liveness) Probe(ctx context.Context) {
 	}
 }
 
-// probeOne 对一台已配对设备做一次探测。
+// probeOne 对一台已配对设备做一次探测：按 target() 给出的候选端口依次尝试，
+// 第一个通过公钥锚校验的应答即算可达并记下学到的配对端口。
 func (l *Liveness) probeOne(ctx context.Context, p Peer) {
-	host, port, ok := l.target(p)
-	if !ok {
+	host, ports, ok := l.target(p)
+	if !ok || len(ports) == 0 {
 		return
 	}
 	wasAlive := l.Alive(p.ID)
@@ -187,30 +188,42 @@ func (l *Liveness) probeOne(ctx context.Context, p Peer) {
 		l.mu.Unlock()
 	}()
 
-	target := net.JoinHostPort(host, strconv.Itoa(port))
-	pctx, cancel := context.WithTimeout(ctx, livenessProbeTimeout)
-	defer cancel()
-	res, err := l.identify(pctx, target, p.ID, l.ident)
-	if err != nil {
-		l.drop(p.ID, wasAlive, host, port, err)
+	var lastPort int
+	var lastErr error
+	for _, port := range ports {
+		if ctx.Err() != nil {
+			return
+		}
+		target := net.JoinHostPort(host, strconv.Itoa(port))
+		pctx, cancel := context.WithTimeout(ctx, livenessProbeTimeout)
+		res, err := l.identify(pctx, target, p.ID, l.ident)
+		cancel()
+		if err != nil {
+			// 候选端口不对（没在听 / 不认 identify）：换下一个候选，不算结论。
+			lastPort, lastErr = port, err
+			continue
+		}
+		// 已配对设备走公钥锚：应答里的公钥必须与 peers.json 里记的一致，
+		// 否则视为冒名，不算可达（口径与 Verifier 一致）。
+		want, kerr := p.Key()
+		if kerr != nil || encodePub(want) != res.PubKey {
+			lastPort, lastErr = port, errors.New("公钥与配对记录不一致（疑似冒充）")
+			continue
+		}
+		pp := res.PairPort
+		if pp <= 0 {
+			pp = port
+		}
+		l.mu.Lock()
+		l.alive[p.ID] = liveEntry{at: l.now(), pairPort: pp}
+		l.mu.Unlock()
+		l.log.Info("已配对设备探测通过", "peer", p.Name, "peerID", p.ID,
+			"addr", host, "pairPort", pp, "ttl", l.ttl.String())
 		return
 	}
-	// 已配对设备走公钥锚：应答里的公钥必须与 peers.json 里记的一致，
-	// 否则视为冒名，不算可达（口径与 Verifier 一致）。
-	want, kerr := p.Key()
-	if kerr != nil || encodePub(want) != res.PubKey {
-		l.drop(p.ID, wasAlive, host, port, errors.New("公钥与配对记录不一致（疑似冒充）"))
-		return
+	if lastErr != nil {
+		l.drop(p.ID, wasAlive, host, lastPort, lastErr)
 	}
-	pp := res.PairPort
-	if pp <= 0 {
-		pp = port
-	}
-	l.mu.Lock()
-	l.alive[p.ID] = liveEntry{at: l.now(), pairPort: pp}
-	l.mu.Unlock()
-	l.log.Info("已配对设备探测通过", "peer", p.Name, "peerID", p.ID,
-		"addr", host, "pairPort", pp, "ttl", l.ttl.String())
 }
 
 // drop 探测失败：只清「最近成功时间」（Alive 因此变 false），保留学到的
@@ -229,36 +242,57 @@ func (l *Liveness) drop(id string, wasAlive bool, host string, port int, err err
 	l.log.Debug("已配对设备探测未通", "peerID", id, "addr", host, "pairPort", port, "err", err)
 }
 
-// target 算出探测目标地址（host + 配对端口）。主机取 ResolveTrustAddr 的口径
-// （发现层优先、其次 peers.json 的地址）；配对端口只认三处来源，依次：
+// target 算出探测目标的候选地址（host + 配对端口，按优先级去重，最多 2 个）。
+// 主机取 ResolveTrustAddr 的口径（发现层优先、其次 peers.json 的地址）。
+//
+// 配对端口先认三处已知来源，依次：
 //  1. 发现层给的实际配对端口；
 //  2. peers.json 该条记录存下的配对端口（配对/自动信任时对端告诉我们的）；
 //  3. 上次探测成功学到的配对端口。
 //
-// 三处都没有就返回 ok=false（这台本轮不探）——绝不猜默认端口：mDNS 不通的
-// 现场恰恰没有发现条目，对端端口不是默认值时猜错就永远探不到、也学不到。
-func (l *Liveness) target(p Peer) (host string, port int, ok bool) {
+// 三处都没有（旧 peers.json 没记 pairPort，且 mDNS 收不到应答的现场）时，
+// 不再直接放弃，改为给两个候选端口各试一次：① peers.json 记录 addr 的端口
+// （可信通道端口），② DefaultPairingPort。候选只是「猜一次」，不产生任何
+// 安全结论：每个候选都要过公钥锚校验，通过了才记在线并把应答里的 pairPort
+// 当作学到的真实端口；下一轮起就走上面第 3 处，不再试候选。
+func (l *Liveness) target(p Peer) (host string, ports []int, ok bool) {
 	raw := ResolveTrustAddr(p)
 	if raw == "" {
-		return "", 0, false
+		return "", nil, false
 	}
-	h, _, err := net.SplitHostPort(raw)
+	h, rawPort, err := net.SplitHostPort(raw)
 	if err != nil || h == "" {
-		return "", 0, false
+		return "", nil, false
 	}
 	if l.pairPortOf != nil {
 		if pp := l.pairPortOf(p.ID); pp > 0 {
-			return h, pp, true
+			return h, []int{pp}, true
 		}
 	}
 	if p.PairPort > 0 {
-		return h, p.PairPort, true
+		return h, []int{p.PairPort}, true
 	}
 	l.mu.Lock()
 	last := l.alive[p.ID].pairPort
 	l.mu.Unlock()
 	if last > 0 {
-		return h, last, true
+		return h, []int{last}, true
 	}
-	return "", 0, false
+	var out []int
+	seen := map[int]bool{}
+	add := func(port int) {
+		if port <= 0 || seen[port] {
+			return
+		}
+		seen[port] = true
+		out = append(out, port)
+	}
+	if n, err := strconv.Atoi(rawPort); err == nil {
+		add(n)
+	}
+	add(DefaultPairingPort)
+	if len(out) == 0 {
+		return "", nil, false
+	}
+	return h, out, true
 }

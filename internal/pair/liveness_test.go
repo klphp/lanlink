@@ -151,28 +151,33 @@ func TestLivenessUnreachablePeerStaysOffline(t *testing.T) {
 	}
 }
 
-// P1-1：三处配对端口来源（发现层 PairPortOf、peers.json 的 pairPort、上次探测
-// 学到的）都没有时，这一轮不探——绝不能拿默认 47532 去连。旧代码那条
-// `return h, DefaultPairingPort, true` 会让下面的 calls 变成 1 并连错端口。
-func TestLivenessNoPairPortSourceSkipsProbe(t *testing.T) {
+// 三处配对端口来源（发现层 PairPortOf、peers.json 的 pairPort、上次探测
+// 学到的）都没有时，不直接放弃，而是按顺序试两个候选端口：① peers.json 的
+// addr 端口（47531），② DefaultPairingPort（47532）。候选都不通时不判在线、
+// 不留可达记录（也不误报为冒名）。
+func TestLivenessNoPairPortSourceTriesCandidatesOnly(t *testing.T) {
 	f := newLivenessFixture(t, LivenessOptions{
 		TTL:        60 * time.Second,
 		PairPortOf: func(string) int { return 0 },
 	}, nil)
-	var calls atomic.Int32
+	var dialed []string
 	f.live.identify = func(ctx context.Context, addr, wantID string, ident *Identity) (IdentifyResult, error) {
-		calls.Add(1)
-		return IdentifyResult{}, errors.New("不该发起连接")
+		dialed = append(dialed, addr)
+		return IdentifyResult{}, errors.New("候选端口没人应答")
 	}
 	f.live.Probe(context.Background())
-	if got := calls.Load(); got != 0 {
-		t.Fatalf("三处都没有配对端口时不得发起连接，实际 dial %d 次", got)
+	if len(dialed) != 2 {
+		t.Fatalf("应只试 2 个候选端口，实际 dial %d 次：%v", len(dialed), dialed)
+	}
+	if dialed[0] != "127.0.0.1:47531" || dialed[1] != net.JoinHostPort("127.0.0.1", strconv.Itoa(DefaultPairingPort)) {
+		t.Fatalf("候选顺序应为 peers.json 的 addr 端口 → DefaultPairingPort，实际 %v", dialed)
 	}
 	if f.live.Alive(f.peerID) {
-		t.Fatal("没有端口来源时不应判为在线")
+		t.Fatal("候选都不通时不应判为在线")
 	}
-	if host, port, ok := f.live.target(Peer{ID: f.peerID, Addr: "192.168.0.9:47531"}); ok {
-		t.Fatalf("target 不应给出端口，实际 %s:%d", host, port)
+	host, ports, ok := f.live.target(Peer{ID: f.peerID, Addr: "192.168.0.9:47531"})
+	if !ok || host != "192.168.0.9" || len(ports) != 2 || ports[0] != 47531 || ports[1] != DefaultPairingPort {
+		t.Fatalf("target 应给出 2 个候选端口，实际 host=%s ports=%v ok=%v", host, ports, ok)
 	}
 }
 
@@ -366,5 +371,131 @@ func TestAutoTrustRecordsPairPortForLiveness(t *testing.T) {
 	live.Probe(context.Background())
 	if !live.Alive(bID.ID) {
 		t.Fatal("TOFU 记录带 pairPort 后，liveness 应能探到对端在线")
+	}
+}
+
+// 旧 peers.json（没记 pairPort）+ mDNS 收不到应答（发现层为空）：三处来源全空时
+// 按候选端口试一次，命中 DefaultPairingPort 上的对端，记进 alive 并把应答里的
+// pairsPort 当作学到的真实配对端口；下一轮起只用学到的端口，不再试候选。
+//
+// 会红的改法：
+//   - target 去掉候选分支（回到 ok=false）→ calls 停在 0、Alive 为 false；
+//   - 只试 peers.json 的 addr 端口、不追加 DefaultPairingPort → 第二轮候选打不中；
+//   - probeOne 命中后不写 liveEntry.pairPort → 第三轮仍走候选、拨到 47531/47532。
+func TestLivenessLegacyPeerCandidateDefaultPairingPortHits(t *testing.T) {
+	f := newLivenessFixture(t, LivenessOptions{
+		TTL:        60 * time.Second,
+		PairPortOf: func(string) int { return 0 },
+	}, func(p *Peer) { p.PairPort = 0 })
+	rec, ok := f.live.peers.Get(f.peerID)
+	if !ok {
+		t.Fatal("fixture 少了配对记录")
+	}
+	key, err := rec.Key()
+	if err != nil {
+		t.Fatalf("读记录公钥：%v", err)
+	}
+	pub := encodePub(key)
+	const learnedPort = 52888
+	var dialed []string
+	f.live.identify = func(ctx context.Context, addr, wantID string, ident *Identity) (IdentifyResult, error) {
+		dialed = append(dialed, addr)
+		_, p, perr := net.SplitHostPort(addr)
+		if perr == nil && (p == strconv.Itoa(DefaultPairingPort) || p == strconv.Itoa(learnedPort)) {
+			return IdentifyResult{ID: wantID, PubKey: pub, PairPort: learnedPort}, nil
+		}
+		return IdentifyResult{}, errors.New("connection refused")
+	}
+	f.live.Probe(context.Background())
+	if !f.live.Alive(f.peerID) {
+		t.Fatal("候选端口命中且公钥一致时应判为在线")
+	}
+	want := []string{
+		net.JoinHostPort("127.0.0.1", strconv.Itoa(DefaultPort)),
+		net.JoinHostPort("127.0.0.1", strconv.Itoa(DefaultPairingPort)),
+	}
+	if len(dialed) != len(want) || dialed[0] != want[0] || dialed[1] != want[1] {
+		t.Fatalf("应先试 peers.json 的 addr 端口、再试 DefaultPairingPort，实际 %v", dialed)
+	}
+	f.live.mu.Lock()
+	gotPort := f.live.alive[f.peerID].pairPort
+	f.live.mu.Unlock()
+	if gotPort != learnedPort {
+		t.Fatalf("命中后应把应答的 pairPort %d 记为学到的端口，实际 %d", learnedPort, gotPort)
+	}
+	// 下一轮（TTL 过后）只用学到的端口，不再试候选。
+	f.offset.Add(61)
+	dialed = dialed[:0]
+	f.live.Probe(context.Background())
+	if !f.live.Alive(f.peerID) {
+		t.Fatal("用学到的端口重探应仍在线")
+	}
+	if len(dialed) != 1 || dialed[0] != net.JoinHostPort("127.0.0.1", strconv.Itoa(learnedPort)) {
+		t.Fatalf("下一轮应只探学到的端口 %d，实际 %v", learnedPort, dialed)
+	}
+}
+
+// 旧 peers.json 无 pairPort、发现层为空，对端实际在随机端口（非候选）：
+// 只试候选端口、不记在线、不 panic、不误报（也不能把对端标成冒充）。
+func TestLivenessLegacyPeerCandidateMissStaysOffline(t *testing.T) {
+	f := newLivenessFixture(t, LivenessOptions{
+		TTL:        60 * time.Second,
+		PairPortOf: func(string) int { return 0 },
+	}, func(p *Peer) { p.PairPort = 0 })
+	realAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(f.peerSrv.Port()))
+	var dialed []string
+	f.live.identify = func(ctx context.Context, addr, wantID string, ident *Identity) (IdentifyResult, error) {
+		dialed = append(dialed, addr)
+		return IdentifyResult{}, errors.New("connection refused")
+	}
+	f.live.Probe(context.Background())
+	if len(dialed) != 2 {
+		t.Fatalf("只应试 2 个候选端口，实际 dial %d 次：%v", len(dialed), dialed)
+	}
+	for _, a := range dialed {
+		if a == realAddr {
+			t.Fatalf("不该猜中对端实际端口 %s（候选只有 addr 端口与 DefaultPairingPort）", realAddr)
+		}
+	}
+	if f.live.Alive(f.peerID) {
+		t.Fatal("候选都不通时不应判为在线")
+	}
+	if got := len(f.live.alive); got != 0 {
+		t.Fatalf("候选都不通不应留下可达记录，实际 %d 条", got)
+	}
+	rec, ok := f.live.peers.Get(f.peerID)
+	if !ok {
+		t.Fatal("探测失败不应从 peers 删除记录")
+	}
+	if rec.ID != f.peerID {
+		t.Fatalf("探测失败不应改动配对记录，实际 id=%s", rec.ID)
+	}
+}
+
+// 候选端口上有应答但公钥与配对记录不符：不算可达（公钥锚是唯一准入）。
+func TestLivenessLegacyCandidateImpostorRejected(t *testing.T) {
+	other, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "impostor"))
+	if err != nil {
+		t.Fatalf("冒充者身份：%v", err)
+	}
+	impostorPub := encodePub(other.PublicKey)
+	f := newLivenessFixture(t, LivenessOptions{
+		TTL:        60 * time.Second,
+		PairPortOf: func(string) int { return 0 },
+	}, func(p *Peer) { p.PairPort = 0 })
+	var calls atomic.Int32
+	f.live.identify = func(ctx context.Context, addr, wantID string, ident *Identity) (IdentifyResult, error) {
+		calls.Add(1)
+		return IdentifyResult{ID: wantID, PubKey: impostorPub, PairPort: 52888}, nil
+	}
+	f.live.Probe(context.Background())
+	if f.live.Alive(f.peerID) {
+		t.Fatal("公钥与配对记录不符的应答不算可达")
+	}
+	if got := len(f.live.alive); got != 0 {
+		t.Fatalf("冒名应答不应留下可达记录，实际 %d 条", got)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("两个候选都应试过并各自被公钥锚否掉，实际 dial %d 次", got)
 	}
 }
