@@ -64,7 +64,7 @@ func TestBuildMenuOrderAndLabels(t *testing.T) {
 func TestBuildMenuGroupsAndStructure(t *testing.T) {
 	m := BuildMenu(Model{
 		OnlineCount:         1,
-		Devices:             []Device{{Name: "MacBook-Pro", Online: true}},
+		Devices:             []Device{{ID: "id-mbp", Name: "MacBook-Pro", Online: true}},
 		SharedDirs:          []string{"/tmp/demo"},
 		ScreenshotDir:       "/tmp/shot",
 		ClipboardEnabled:    true,
@@ -186,7 +186,7 @@ func TestBuildMenuNoDevicesDisablesDeviceItems(t *testing.T) {
 func TestBuildMenuWithDeviceEnablesAndListsName(t *testing.T) {
 	m := BuildMenu(Model{
 		OnlineCount:     1,
-		Devices:         []Device{{Name: "MacBook-Pro", Online: true}},
+		Devices:         []Device{{ID: "id-mbp", Name: "MacBook-Pro", Online: true}},
 		OnControlDevice: func(string, string) {},
 		OnCaptureScreen: func(string) {},
 		OnSendFiles:     func(string) {},
@@ -305,8 +305,8 @@ func TestBuildMenuCaptureDisplaysTwoLevel(t *testing.T) {
 	var gotDevice, gotDisplay string
 	m := BuildMenu(Model{
 		Devices: []Device{
-			{Name: "Mac-B", Displays: []Display{{ID: "69734406", Label: "DELL U2720Q（主屏） 3840x2400"}, {ID: "2", Label: "内建显示器 1440x900"}}},
-			{Name: "Mac-C"},
+			{ID: "id-mac-b", Name: "Mac-B", Displays: []Display{{ID: "69734406", Label: "DELL U2720Q（主屏） 3840x2400"}, {ID: "2", Label: "内建显示器 1440x900"}}},
+			{ID: "id-mac-c", Name: "Mac-C"},
 		},
 		OnCaptureScreen:  func(d string) { gotDevice = d },
 		OnCaptureDisplay: func(d, id string) { gotDevice, gotDisplay = d, id },
@@ -322,15 +322,15 @@ func TestBuildMenuCaptureDisplaysTwoLevel(t *testing.T) {
 		t.Fatalf("有显示器的设备应展开二级子菜单 2 项，得到 %d", len(it.Children[0].Children))
 	}
 	it.Children[0].Children[1].Action()
-	if gotDevice != "Mac-B" || gotDisplay != "2" {
-		t.Errorf("点显示器应回传设备与显示器 ID，得到 %q %q", gotDevice, gotDisplay)
+	if gotDevice != "id-mac-b" || gotDisplay != "2" {
+		t.Errorf("点显示器应回传设备 ID 与显示器 ID，得到 %q %q", gotDevice, gotDisplay)
 	}
 	if len(it.Children[1].Children) != 0 {
 		t.Fatalf("没有显示器列表的设备不应有二级子菜单")
 	}
 	gotDevice, gotDisplay = "", ""
 	it.Children[1].Action()
-	if gotDevice != "Mac-C" || gotDisplay != "" {
+	if gotDevice != "id-mac-c" || gotDisplay != "" {
 		t.Errorf("无显示器列表时应回退到设备级回调，得到 %q %q", gotDevice, gotDisplay)
 	}
 }
@@ -347,15 +347,15 @@ func TestBuildMenuCaptureDisplaysEmptyDisabled(t *testing.T) {
 }
 
 // 「键盘鼠标控制」是两级：设备 → 四种模式（键盘控制/鼠标控制/键鼠控制/关闭），
-// 当前模式打勾；点模式回传设备名与模式名。离线设备在标签里括注（离线）。
+// 当前模式打勾；点模式回传设备 ID 与模式名（按 ID 不按名字，改名不脱钩）。离线设备在标签里括注（离线）。
 func TestBuildMenuControlTwoLevel(t *testing.T) {
 	var gotDevice, gotMode string
 	m := BuildMenu(Model{
 		Devices: []Device{
-			{Name: "Mac-B", Online: true},
-			{Name: "iMac", Online: false},
+			{ID: "id-mac-b", Name: "Mac-B", Online: true},
+			{ID: "id-imac", Name: "iMac", Online: false},
 		},
-		ControlModes:    map[string]string{"Mac-B": ControlModeBoth},
+		ControlModes:    map[string]string{"id-mac-b": ControlModeBoth},
 		OnControlDevice: func(d, mode string) { gotDevice, gotMode = d, mode },
 	})
 	it, ok := findItem(m, LabelControl)
@@ -388,13 +388,13 @@ func TestBuildMenuControlTwoLevel(t *testing.T) {
 		t.Errorf("当前模式应只有 %q 打勾", ControlModeBoth)
 	}
 	modes[0].Action()
-	if gotDevice != "Mac-B" || gotMode != ControlModeKeyboard {
+	if gotDevice != "id-mac-b" || gotMode != ControlModeKeyboard {
 		t.Errorf("点模式应回传设备与模式，得到 %q %q", gotDevice, gotMode)
 	}
-	// 离线设备点模式也要传纯名字（不带（离线））。
+	// 离线设备点模式也传 ID（标签带（离线），回传值不带）。
 	it.Children[1].Children[3].Action()
-	if gotDevice != "iMac" || gotMode != ControlModeOff {
-		t.Errorf("离线设备回传 = %q %q，期望 iMac / 关闭", gotDevice, gotMode)
+	if gotDevice != "id-imac" || gotMode != ControlModeOff {
+		t.Errorf("离线设备回传 = %q %q，期望 id-imac / 关闭", gotDevice, gotMode)
 	}
 }
 
@@ -409,7 +409,7 @@ func TestBuildMenuControlNoActiveMode(t *testing.T) {
 	}
 }
 
-// 远程设置子菜单：列已配对设备（离线也列但置灰），点在线设备回调传对名字。
+// 远程设置子菜单：列已配对设备（离线也列但置灰），点在线设备回调传设备 ID（按 ID 命中设备，不按名字）。
 func TestBuildMenuRemoteSettings(t *testing.T) {
 	// 无设备：子菜单存在但置灰、无子项
 	m0 := BuildMenu(Model{})
@@ -428,8 +428,8 @@ func TestBuildMenuRemoteSettings(t *testing.T) {
 	var got []string
 	m := BuildMenu(Model{
 		Devices: []Device{
-			{Name: "卧室-Mac", Online: true},
-			{Name: "书房-PC", Online: false},
+			{ID: "id-bed-mac", Name: "卧室-Mac", Online: true},
+			{ID: "id-study-pc", Name: "书房-PC", Online: false},
 		},
 		OnRemoteSettings: func(device string) { got = append(got, device) },
 	})
@@ -450,8 +450,8 @@ func TestBuildMenuRemoteSettings(t *testing.T) {
 		t.Errorf("离线设备项应括注离线且置灰：%+v", it.Children[1])
 	}
 	it.Children[0].Action()
-	if len(got) != 1 || got[0] != "卧室-Mac" {
-		t.Errorf("点在线设备应回调纯名字，得到 %v", got)
+	if len(got) != 1 || got[0] != "id-bed-mac" {
+		t.Errorf("点在线设备应回调设备 ID（不带（离线）），得到 %v", got)
 	}
 	if it.Children[1].Action != nil {
 		t.Error("离线设备项不该有动作")
@@ -459,7 +459,7 @@ func TestBuildMenuRemoteSettings(t *testing.T) {
 }
 
 // 对方组「共享目录」子菜单是主机列表（不是本机目录）：无设备置灰空子项；
-// 有设备时每台一项，在线可点并回调纯名字，离线括注置灰且无动作。
+// 有设备时每台一项，在线可点并回调设备 ID（不是名字），离线括注置灰且无动作。
 func TestBuildMenuRemoteSharedDirsHostList(t *testing.T) {
 	// 无设备：置灰、子项为空
 	m0 := BuildMenu(Model{SharedDirs: []string{"/tmp/demo"}})
@@ -478,8 +478,8 @@ func TestBuildMenuRemoteSharedDirsHostList(t *testing.T) {
 	var got []string
 	m := BuildMenu(Model{
 		Devices: []Device{
-			{Name: "卧室-Mac", Online: true},
-			{Name: "书房-PC", Online: false},
+			{ID: "id-bed-mac", Name: "卧室-Mac", Online: true},
+			{ID: "id-study-pc", Name: "书房-PC", Online: false},
 		},
 		SharedDirs:         []string{"/tmp/demo"},
 		OnOpenRemoteShared: func(device string) { got = append(got, device) },
@@ -504,8 +504,8 @@ func TestBuildMenuRemoteSharedDirsHostList(t *testing.T) {
 		t.Fatal("在线设备项应有动作")
 	}
 	it.Children[0].Action()
-	if len(got) != 1 || got[0] != "卧室-Mac" {
-		t.Errorf("点在线设备应回调纯名字，得到 %v", got)
+	if len(got) != 1 || got[0] != "id-bed-mac" {
+		t.Errorf("点在线设备应回调设备 ID（不带（离线）），得到 %v", got)
 	}
 	if it.Children[1].Action != nil {
 		t.Error("离线设备项不该有动作")

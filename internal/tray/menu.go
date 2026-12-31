@@ -32,6 +32,9 @@ type Item struct {
 // Displays 非空时「屏幕截图」里该设备展开成二级子菜单（每台显示器一项，
 // ID 用于发起截屏，Label 显示名字+分辨率）。
 type Device struct {
+	// ID 是设备 ID（peers.json 的主键）。菜单里的回调一律传 ID、不传 Name：
+	// 已配对设备改名后按名字反查会查不到，点击就成了「没反应 / 像离线」。
+	ID       string
 	Name     string
 	Online   bool
 	Displays []Display
@@ -54,7 +57,7 @@ const (
 // ControlModes 是「键盘鼠标控制」子菜单里的四模式，顺序固定（连续、不带分隔线）。
 var ControlModes = []string{ControlModeKeyboard, ControlModeMouse, ControlModeBoth, ControlModeOff}
 
-// deviceLabel 设备在菜单里的显示名；离线时括注（离线），回调仍传纯名字。
+// deviceLabel 设备在菜单里的显示名；离线时括注（离线）。回调传设备 ID，不传显示名。
 func deviceLabel(d Device) string {
 	if d.Online {
 		return d.Name
@@ -81,17 +84,19 @@ type Model struct {
 	ControlError string
 
 	OnOpenSettings func()
-	// OnRemoteSettings 选中「远程设置」子菜单里的某台设备时触发（传设备名）。
+	// 下面的设备回调一律传设备 ID（不是显示名）：已配对设备改名后按名字反查会
+	// 查不到，点击就成了「没反应、像离线」。
+	// OnRemoteSettings 选中「远程设置」子菜单里的某台设备时触发（传设备 ID）。
 	OnRemoteSettings func(device string)
-	// OnOpenRemoteShared 选中对方组「共享目录」里的某台设备时触发（传设备名）。
+	// OnOpenRemoteShared 选中对方组「共享目录」里的某台设备时触发（传设备 ID）。
 	OnOpenRemoteShared func(device string)
 	OnOpenSharedDir    func(dir string)
-	// OnControlDevice 选中某台设备 + 某种模式时触发（模式取 ControlMode* 之一）。
+	// OnControlDevice 选中某台设备 + 某种模式时触发（传设备 ID，模式取 ControlMode* 之一）。
 	OnControlDevice func(device string, mode string)
 	OnCaptureScreen func(device string)
-	// OnCaptureDisplay 选中某台设备的某块显示器时触发（二级菜单）。
+	// OnCaptureDisplay 选中某台设备的某块显示器时触发（二级菜单，传设备 ID 与显示器 ID）。
 	OnCaptureDisplay func(device string, displayID string)
-	OnSendFiles      func(device string)
+	OnSendFiles      func(device string) // 参数是设备 ID
 	OnViewClipboard  func()
 	// OnOpenScreenshotDir 打开截图保存目录（绝对路径，由调用方把 settings 值展开）。
 	OnOpenScreenshotDir func(dir string)
@@ -217,18 +222,18 @@ func BuildMenu(m Model) []Item {
 	}...)
 }
 
-// deviceItems 生成设备子菜单：每台设备一项（离线时标注），点它触发 cb(name)。
+// deviceItems 生成设备子菜单：每台设备一项（离线时标注），点它触发 cb(id)。
 func deviceItems(devices []Device, cb func(string)) []Item {
 	if len(devices) == 0 {
 		return nil
 	}
 	out := make([]Item, 0, len(devices))
 	for _, d := range devices {
-		name := d.Name
+		id := d.ID
 		label := deviceLabel(d)
 		item := Item{Label: label, Enabled: true}
 		if cb != nil {
-			item.Action = func() { cb(name) }
+			item.Action = func() { cb(id) }
 		}
 		out = append(out, item)
 	}
@@ -243,10 +248,10 @@ func remoteSettingsItems(devices []Device, cb func(string)) []Item {
 	}
 	out := make([]Item, 0, len(devices))
 	for _, d := range devices {
-		name := d.Name
+		id := d.ID
 		item := Item{Label: deviceLabel(d), Enabled: d.Online}
 		if cb != nil && d.Online {
-			item.Action = func() { cb(name) }
+			item.Action = func() { cb(id) }
 		}
 		out = append(out, item)
 	}
@@ -254,21 +259,21 @@ func remoteSettingsItems(devices []Device, cb func(string)) []Item {
 }
 
 // controlItems 生成「键盘鼠标控制」子菜单：每台设备一项，设备项自身带二级子菜单
-// （四种模式一组，当前模式打勾）。点模式触发 cb(device, mode)。
+// （四种模式一组，当前模式打勾）。点模式触发 cb(deviceID, mode)。
 func controlItems(devices []Device, cb func(device, mode string), active map[string]string) []Item {
 	if len(devices) == 0 {
 		return nil
 	}
 	out := make([]Item, 0, len(devices))
 	for _, d := range devices {
-		name := d.Name
-		cur := active[name]
+		id := d.ID
+		cur := active[id]
 		sub := make([]Item, 0, len(ControlModes))
 		for _, mode := range ControlModes {
 			md := mode
 			it := Item{Label: md, Enabled: true, Radio: true, Checked: cur == md}
 			if cb != nil {
-				it.Action = func() { cb(name, md) }
+				it.Action = func() { cb(id, md) }
 			}
 			sub = append(sub, it)
 		}
@@ -286,11 +291,11 @@ func captureItems(devices []Device, cbDevice func(string), cbDisplay func(string
 	}
 	out := make([]Item, 0, len(devices))
 	for _, d := range devices {
-		name := d.Name
+		id := d.ID
 		if len(d.Displays) == 0 {
 			item := Item{Label: deviceLabel(d), Enabled: true}
 			if cbDevice != nil {
-				item.Action = func() { cbDevice(name) }
+				item.Action = func() { cbDevice(id) }
 			}
 			out = append(out, item)
 			continue
@@ -304,7 +309,7 @@ func captureItems(devices []Device, cbDevice func(string), cbDisplay func(string
 			}
 			it := Item{Label: label, Enabled: true}
 			if cbDisplay != nil {
-				it.Action = func() { cbDisplay(name, disp.ID) }
+				it.Action = func() { cbDisplay(id, disp.ID) }
 			}
 			sub = append(sub, it)
 		}
@@ -315,17 +320,17 @@ func captureItems(devices []Device, cbDevice func(string), cbDisplay func(string
 
 // remoteSharedItems 生成对方组「共享目录」子菜单：先列主机列表（每台已配对设备
 // 一项），离线设备也列出但置灰（deviceLabel 已括注「（离线）」），点在线设备触发
-// cb(name)；点完由调用方去打开那台设备的共享目录面板。写法同 remoteSettingsItems。
+// cb(id)；点完由调用方去打开那台设备的共享目录面板。写法同 remoteSettingsItems。
 func remoteSharedItems(devices []Device, cb func(string)) []Item {
 	if len(devices) == 0 {
 		return nil
 	}
 	out := make([]Item, 0, len(devices))
 	for _, d := range devices {
-		name := d.Name
+		id := d.ID
 		item := Item{Label: deviceLabel(d), Enabled: d.Online}
 		if cb != nil && d.Online {
-			item.Action = func() { cb(name) }
+			item.Action = func() { cb(id) }
 		}
 		out = append(out, item)
 	}
