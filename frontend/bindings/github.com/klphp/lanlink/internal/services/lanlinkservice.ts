@@ -204,10 +204,48 @@ export function PickSharedDir(): $CancellablePromise<string> {
 }
 
 /**
+ * RemoteDelete 让设备 node 删掉共享目录 dirID 内的 relPath（对方只有全部权限才允许）。
+ */
+export function RemoteDelete(node: string, dirID: string, relPath: string): $CancellablePromise<void> {
+    return $Call.ByID(3035942101, node, dirID, relPath);
+}
+
+/**
  * RemoteDisplays 取对方设备的显示器列表（走可信通道 screen.displays）。
  */
 export function RemoteDisplays(deviceID: string): $CancellablePromise<$models.Display[] | null> {
     return $Call.ByID(2066710201, deviceID);
+}
+
+/**
+ * RemoteListDir 列出设备 node 上共享目录 dirID（对方共享根）内 relPath 下的目录项。
+ * relPath 留空 = 共享根目录。
+ */
+export function RemoteListDir(node: string, dirID: string, relPath: string): $CancellablePromise<shared$0.FileEntry[] | null> {
+    return $Call.ByID(1498989597, node, dirID, relPath);
+}
+
+/**
+ * RemoteReadFile 读回设备 node 上共享目录 dirID 内 relPath 的整个文件（分块读，口径同 shared.Client）。
+ */
+export function RemoteReadFile(node: string, dirID: string, relPath: string): $CancellablePromise<string | null> {
+    return $Call.ByID(681810100, node, dirID, relPath);
+}
+
+/**
+ * RemoteSharedDirs 列出设备 node 开放了哪些共享目录及其权限档位。
+ * 对方操作权限为禁止时原样带回 err.shared.permissionDenied。
+ */
+export function RemoteSharedDirs(node: string): $CancellablePromise<shared$0.Entry[] | null> {
+    return $Call.ByID(2055109271, node);
+}
+
+/**
+ * RemoteWriteFile 把 data 写进设备 node 上共享目录 dirID 内的 relPath（新建或覆盖同名）。
+ * 对方该目录只有只读权限时回 err.shared.accessDenied。
+ */
+export function RemoteWriteFile(node: string, dirID: string, relPath: string, data: string | null): $CancellablePromise<void> {
+    return $Call.ByID(4119641843, node, dirID, relPath, data);
 }
 
 /**
