@@ -87,6 +87,9 @@ type Options struct {
 	Logger *slog.Logger
 	// Now 注入时钟，单测用；默认 time.Now。
 	Now func() time.Time
+	// Verify 身份校验闸门：广播只当线索，进设备表前必须过它。返回 false 则
+	// 本条丢弃（不入表、不通知）。nil 表示不校验（单测/旧行为）。
+	Verify func(id, addr string, port, pairPort int) bool
 }
 
 // Discovery 是发现服务的主体。
@@ -98,11 +101,16 @@ type Discovery struct {
 	ownID    string
 	log      *slog.Logger
 	now      func() time.Time
+	verify   func(id, addr string, port, pairPort int) bool
 	reg      *registry
 
 	subMu  sync.Mutex
 	subs   map[int]func([]Peer)
 	nextID int
+
+	probeMu   sync.Mutex
+	lastProbe time.Time
+	probeGap  time.Duration
 }
 
 // New 构造发现服务。必须传 Transport（真实场景传 MDNSTransport()）。
@@ -115,6 +123,7 @@ func New(tr Transport, opts Options) *Discovery {
 		ownID:    opts.OwnID,
 		log:      opts.Logger,
 		now:      opts.Now,
+		verify:   opts.Verify,
 		subs:     map[int]func([]Peer){},
 	}
 	if d.svc == "" {
@@ -137,6 +146,7 @@ func New(tr Transport, opts Options) *Discovery {
 		offAfter = DefaultOffAfter
 	}
 	d.reg = newRegistry(offAfter)
+	d.probeGap = 2 * time.Second
 	return d
 }
 
@@ -200,7 +210,9 @@ func (d *Discovery) Observe(rec record) {
 	}
 	a.Addr = rec.Addr
 	a.Port = rec.Port
-
+	if d.verify != nil && !d.verify(a.ID, a.Addr, a.Port, a.PairPort) {
+		return // 身份未通过校验：广播只是线索，不入设备表
+	}
 	if d.reg.observe(a, d.now()) {
 		d.notify()
 	}
@@ -217,6 +229,20 @@ func (d *Discovery) Sweep() {
 // id/name/ver 与真实监听端口。端口为 0 时明确报错，不广播假端口。
 func (d *Discovery) Advertise(adv Advertisement) (stop func(), err error) {
 	return d.tr.Advertise(adv)
+}
+
+// Probe 立刻发起一轮查询（阻塞到本轮结束），供「打开设备页/配对页」即时刷新用。
+// 节流：距上一次 Probe 不足 minGap 时直接返回，避免每次渲染都发一轮组播。
+func (d *Discovery) Probe(ctx context.Context) {
+	now := d.now()
+	d.probeMu.Lock()
+	if !d.lastProbe.IsZero() && now.Sub(d.lastProbe) < d.probeGap {
+		d.probeMu.Unlock()
+		return
+	}
+	d.lastProbe = now
+	d.probeMu.Unlock()
+	d.QueryOnce(ctx)
 }
 
 // QueryOnce 做一轮查询（阻塞到超时或 ctx 结束），然后扫一次离线。

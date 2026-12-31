@@ -179,7 +179,19 @@ func main() {
 			}
 		}
 
-		disc := discovery.New(discTransport, discovery.Options{OwnID: deviceID})
+		// 广播只当线索：进设备表前必须过 identify 身份校验（id / 协议版本 / 实际端口）。
+		// verifier 在身份加载完成后赋值，之前（还没开始 Run）一律不放行。
+		var verifier *pair.Verifier
+		disc := discovery.New(discTransport, discovery.Options{
+			OwnID: deviceID,
+			Verify: func(id, addr string, port, pairPort int) bool {
+				if verifier == nil {
+					// 配对通道没起来（身份缺失/端口占用）：保持旧行为，不额外拦发现。
+					return true
+				}
+				return verifier.Allow(id, addr, port, pairPort)
+			},
+		})
 		svcDisc = disc
 		slog.Info("局域网发现已启动", "deviceId", deviceID, "service", discovery.ServiceName, "name", devName)
 		discCtx, discCancel := context.WithCancel(context.Background())
@@ -210,6 +222,9 @@ func main() {
 			slog.Warn("配对通道启动失败（端口可能被占用）", "err", serr)
 		} else {
 			defer pserver.Close()
+			// 身份校验器：发现条目的身份核对 + 出站连接按已校验发现列表解析实际端口。
+			verifier = pair.NewVerifier(ident, slog.Default())
+			pair.SetDiscoveryResolver(verifier.Lookup)
 			svcPeers = pstore
 			svcIdent = ident
 			svcFallbackNm = devName
