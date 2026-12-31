@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/klphp/lanlink/internal/chanio"
 	"github.com/klphp/lanlink/internal/pair"
 )
 
@@ -36,10 +37,8 @@ const (
 // 保证幂等）。启动时也会把所有已配对设备标 dirty 跑一遍，补齐离线期间漏的。
 var reconcileInterval = 15 * time.Second
 
-// Pusher 发一条通道请求的最小接口；默认实现走 pair.Call，测试可注入假实现。
-type Pusher interface {
-	Call(ctx context.Context, peer pair.Peer, req pair.Request) (pair.Response, error)
-}
+// Pusher 统一用 chanio.Pusher（同形状，收敛为一份）。
+type Pusher = chanio.Pusher
 
 // pairPusher 默认实现：用本机身份经 TLS 通道调 pair.Call。
 type pairPusher struct {

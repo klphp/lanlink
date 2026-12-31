@@ -676,10 +676,8 @@ func (s *Service) handleDelete(_ context.Context, body json.RawMessage) (any, er
 
 // ── 发起方客户端 ──
 
-// Pusher 发一条通道请求的最小接口；默认实现走 pair.Call，测试可注入假实现。
-type Pusher interface {
-	Call(ctx context.Context, peer pair.Peer, req pair.Request) (pair.Response, error)
-}
+// Pusher 统一用 chanio.Pusher（同形状，收敛为一份）。
+type Pusher = chanio.Pusher
 
 type pairPusher struct{ ident *pair.Identity }
 
