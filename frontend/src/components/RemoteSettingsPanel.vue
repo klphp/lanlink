@@ -18,6 +18,7 @@ import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/interna
 import type { Settings } from "../../bindings/github.com/klphp/lanlink/internal/settings/models.js";
 import { useI18n } from "../i18n";
 import { formatError } from "../utils/formatError";
+import RemoteDirPicker from "./RemoteDirPicker.vue";
 
 const props = defineProps<{ deviceId: string }>();
 
@@ -25,8 +26,8 @@ const { t } = useI18n();
 
 const loading = ref(true);
 const saving = ref(false);
-const pickingDir = ref(false);
-const pickingShotDir = ref(false);
+/** 当前正在给哪个字段选目录（空串 = 选择器关着） */
+const pickerFor = ref<"" | "receiveDir" | "screenshotDir">("");
 const loadError = ref("");
 const actionError = ref("");
 const savedMsg = ref("");
@@ -106,34 +107,23 @@ async function save() {
   }
 }
 
-// 目录选择框只在本机弹（没有远程版本）：选到的路径原样写进 patch 送给那台设备，
-// 路径在那台设备上能不能用由那台设备判。
-async function pickReceiveDir() {
-  if (!draft.value || pickingDir.value) return;
-  pickingDir.value = true;
+// 目录选择走「那台设备上的目录选择器」：选出来的路径是那台设备的绝对路径，
+// 原样写进补丁送给它，能不能用由它自己判（前端不改写、不校验）。
+function openPicker(field: "receiveDir" | "screenshotDir") {
+  if (!draft.value || saving.value) return;
   actionError.value = "";
-  try {
-    const picked = await LanlinkService.PickReceiveDir();
-    if (picked) draft.value = { ...draft.value, receiveDir: picked };
-  } catch (e) {
-    actionError.value = formatError(e);
-  } finally {
-    pickingDir.value = false;
-  }
+  pickerFor.value = field;
 }
 
-async function pickScreenshotDir() {
-  if (!draft.value || pickingShotDir.value) return;
-  pickingShotDir.value = true;
-  actionError.value = "";
-  try {
-    const picked = await LanlinkService.PickScreenshotDir();
-    if (picked) draft.value = { ...draft.value, screenshotDir: picked };
-  } catch (e) {
-    actionError.value = formatError(e);
-  } finally {
-    pickingShotDir.value = false;
-  }
+function closePicker() {
+  pickerFor.value = "";
+}
+
+function onPickedDir(path: string) {
+  const field = pickerFor.value;
+  pickerFor.value = "";
+  if (!field || !draft.value || !path) return;
+  draft.value = { ...draft.value, [field]: path };
 }
 
 onMounted(() => void load());
@@ -142,6 +132,7 @@ onMounted(() => void load());
 watch(
   () => props.deviceId,
   () => {
+    pickerFor.value = "";
     original.value = null;
     draft.value = null;
     actionError.value = "";
@@ -216,8 +207,8 @@ watch(
           <button
             type="button"
             class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-            :disabled="saving || pickingDir"
-            @click="pickReceiveDir"
+            :disabled="saving"
+            @click="openPicker('receiveDir')"
           >
             {{ t("settings.local.change") }}
           </button>
@@ -236,12 +227,20 @@ watch(
           <button
             type="button"
             class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-            :disabled="saving || pickingShotDir"
-            @click="pickScreenshotDir"
+            :disabled="saving"
+            @click="openPicker('screenshotDir')"
           >
             {{ t("settings.local.change") }}
           </button>
         </div>
+
+        <!-- 目录选择器：列的是那台设备上的目录 -->
+        <RemoteDirPicker
+          v-if="pickerFor"
+          :device-id="deviceId"
+          @pick="onPickedDir"
+          @cancel="closePicker"
+        />
 
         <!-- 截图格式 -->
         <div class="flex flex-wrap items-center justify-between gap-3">

@@ -116,6 +116,16 @@ export const enUS: Record<string, string> = {
   "settings.remoteSettings.loading": "Reading that device's settings…",
   "settings.remoteSettings.retry": "Retry",
 
+  "settings.remoteDirPicker.title": "Choose a folder on that device",
+  "settings.remoteDirPicker.up": "Up",
+  "settings.remoteDirPicker.home": "Home",
+  "settings.remoteDirPicker.roots": "Drives",
+  "settings.remoteDirPicker.pick": "Use this folder",
+  "settings.remoteDirPicker.cancel": "Cancel",
+  "settings.remoteDirPicker.empty": "No subfolders in this folder.",
+  "settings.remoteDirPicker.loading": "Reading folders on that device…",
+  "settings.remoteDirPicker.retry": "Retry",
+
   // ── Settings · MCP interface ──
   "settings.mcp.title": "MCP interface",
   "settings.mcp.hint": "When on, this computer's MCP tools are exposed on a local loopback address for external callers.",
@@ -228,6 +238,9 @@ export const enUS: Record<string, string> = {
   "err.shared.permissionDenied": "Operations are denied on this device, so this share request was refused.",
   "err.shared.badRequest": "The request was incomplete, so this share action was refused.",
   "err.shared.pickFailed": "Couldn't open the folder chooser. Try again shortly.",
+
+  "err.remote.noSuchDir": "That device has no such folder; it may have been deleted or renamed.",
+  "err.remote.notDir": "That path on the other device isn't a folder.",
 
   "err.mcp.startFailed": "The MCP interface couldn't start — the port may already be in use.",
   "err.mcp.permissionDenied": "Operation permission is set to Deny on this computer, so this MCP call was refused.",

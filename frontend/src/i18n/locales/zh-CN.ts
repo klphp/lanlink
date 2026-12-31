@@ -127,6 +127,16 @@ export const zhCN: Record<string, string> = {
   "settings.remoteSettings.loading": "正在读那台设备的设置…",
   "settings.remoteSettings.retry": "重试",
 
+  "settings.remoteDirPicker.title": "选择那台设备上的目录",
+  "settings.remoteDirPicker.up": "上一级",
+  "settings.remoteDirPicker.home": "家目录",
+  "settings.remoteDirPicker.roots": "盘符",
+  "settings.remoteDirPicker.pick": "选择此目录",
+  "settings.remoteDirPicker.cancel": "取消",
+  "settings.remoteDirPicker.empty": "这个目录里没有子目录。",
+  "settings.remoteDirPicker.loading": "正在读那台设备的目录…",
+  "settings.remoteDirPicker.retry": "重试",
+
   // ── 设置 · MCP 接口 ──
   "settings.mcp.title": "MCP 接口",
   "settings.mcp.hint": "打开后本机的 MCP 工具会通过本地回环地址提供给外部调用。",
@@ -236,6 +246,9 @@ export const zhCN: Record<string, string> = {
   "err.shared.permissionDenied": "本机操作权限为禁止，这次共享请求被拒绝了。",
   "err.shared.badRequest": "请求内容不完整，这次共享操作被拒绝了。",
   "err.shared.pickFailed": "打开目录选择框失败了，稍后再试。",
+
+  "err.remote.noSuchDir": "那台设备上没有这个目录，可能已被删掉或改名。",
+  "err.remote.notDir": "那台设备上这个路径不是目录。",
 
   "err.mcp.startFailed": "MCP 接口没能启动，端口可能被占用了。",
   "err.mcp.permissionDenied": "本机操作权限为禁止，这次 MCP 调用被拒绝了。",
