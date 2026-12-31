@@ -327,3 +327,44 @@ func TestLivenessReusesLearnedPairPortNextRound(t *testing.T) {
 		t.Fatal("TTL 后重探成功应回到在线")
 	}
 }
+
+// TOFU 自动信任后，peers.json 里必须记下对方的配对端口：mDNS 收不到应答时
+// 存活探测只有靠这里（target 三处来源之第二处）才能探到这台。
+//
+// 会红的改法：
+//   - TrustAt 写 Peer 时把 PairPort 去掉 → A 侧记录 pairPort=0，target 返回 ok=false，Probe 后仍离线；
+//   - TrustAt 请求里不带 PairPort 或 serveTrust 不写 req.PairPort → B 侧记的 A 的 pairPort=0；
+//   - serveTrust 响应不回 PairPort → A 侧记不到 B 的实际配对端口（实际测得的端口对不上）。
+func TestAutoTrustRecordsPairPortForLiveness(t *testing.T) {
+	bID, bPeers, bSrv, bAddr := startPairingFor(t, "B", 50001)
+	aID, aPeers, _, _ := startPairingFor(t, "A", 50002)
+	aPairPort := 57777
+	at := NewAutoTrust(aID, aPeers, AutoTrustOptions{Name: "A", TrustPort: 50002, PairPort: aPairPort})
+	if _, _, err := at.TrustOnce(context.Background(), bAddr, bID.ID); err != nil {
+		t.Fatalf("trust: %v", err)
+	}
+	rec, ok := aPeers.Get(bID.ID)
+	if !ok {
+		t.Fatal("A 侧应已写入 B")
+	}
+	if rec.PairPort != bSrv.Port() {
+		t.Fatalf("A 侧记录的 B 配对端口应为 %d，实际 %d", bSrv.Port(), rec.PairPort)
+	}
+	bRec, ok := bPeers.Get(aID.ID)
+	if !ok {
+		t.Fatal("B 侧应已写入 A")
+	}
+	if bRec.PairPort != aPairPort {
+		t.Fatalf("B 侧记录的 A 配对端口应为 %d，实际 %d", aPairPort, bRec.PairPort)
+	}
+
+	// 发现层给不出配对端口（mDNS 收不到应答的现场），只靠 peers.json 的记录探。
+	live := NewLiveness(aID, aPeers, LivenessOptions{
+		TTL:        60 * time.Second,
+		PairPortOf: func(string) int { return 0 },
+	})
+	live.Probe(context.Background())
+	if !live.Alive(bID.ID) {
+		t.Fatal("TOFU 记录带 pairPort 后，liveness 应能探到对端在线")
+	}
+}

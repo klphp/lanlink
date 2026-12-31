@@ -119,7 +119,7 @@ func TestAutoTrustKeyChangeRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = TrustAt(context.Background(), bAddr, fake, fakePeers, "A", 50009, "")
+	_, _, err = TrustAt(context.Background(), bAddr, fake, fakePeers, "A", 50009, 0, "")
 	if err == nil {
 		t.Fatal("同 ID 换公钥应当被拒")
 	}
@@ -207,7 +207,7 @@ func TestAutoTrustDeniedByOpPermission(t *testing.T) {
 	aID, aPeers, _, _ := startPairingFor(t, "A", 50002)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	_, _, err = TrustAt(ctx, bAddr, aID, aPeers, "A", 50002, "")
+	_, _, err = TrustAt(ctx, bAddr, aID, aPeers, "A", 50002, 0, "")
 	if err == nil {
 		t.Fatal("本机操作权限为禁止时信任握手应当被拒，不能静默成功")
 	}
