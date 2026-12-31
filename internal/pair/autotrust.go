@@ -137,6 +137,11 @@ func (a *AutoTrust) Consider(ctx context.Context, id, name, host string, pairPor
 			if errors.Is(err, ErrKeyChanged) {
 				a.log.Warn("自动信任被拒：同一设备 ID 换了公钥（可能冒名），原记录保留",
 					"peer", name, "peerID", id, "err", err)
+			} else if errors.Is(err, ErrPairRemote) {
+				// 对方明确回绝（如操作权限为禁止）或应答不符：可读原因记一条 warn，
+				// 否则本机什么都不留、看不出来为什么一直握不上。
+				a.log.Warn("自动信任握手被对方回绝或应答不符",
+					"peer", name, "peerID", id, "wantID", id, "addr", addr, "err", err)
 			}
 			return // 其余错误（对方没起配对端口等）不刷日志，等下一轮重试
 		}
@@ -167,7 +172,7 @@ func TrustAt(ctx context.Context, addr string, ident *Identity, peers *Peers, na
 		return Peer{}, false, fmt.Errorf("%w: 配对地址不合法：%v", ErrPairDial, splitErr)
 	}
 	d := &tls.Dialer{
-		NetDialer: &net.Dialer{Timeout: 5 * time.Second},
+		NetDialer: &net.Dialer{Timeout: 12 * time.Second},
 		Config: &tls.Config{
 			Certificates: []tls.Certificate{cert},
 			// 首次见面还没有对方的公钥：不做链校验（TOFU），下面按响应里的公钥
@@ -247,6 +252,13 @@ func TrustAt(ctx context.Context, addr string, ident *Identity, peers *Peers, na
 // serveTrust 服务端处理一条 trust 请求：把对方（公钥以 TLS 客户端证书为准）
 // 写进本机 peers.json。同一 ID 换了公钥 → 拒绝并留 warn，不覆盖原记录。
 func (p *Pairing) serveTrust(tc *tls.Conn, raw net.Conn, pub ed25519.PublicKey, req pairingRequest) {
+	// 本机「操作权限 = 禁止」是总闸：连自动信任握手也不许改本机 peers.json。
+	if p.opPerm != nil && p.opPerm() == "deny" {
+		p.logger.Warn("自动信任被拒：本机操作权限为禁止",
+			"peer", req.Name, "peerID", req.ID, "op", OpTrust)
+		p.writeResp(tc, pairingResponse{Code: ErrPairPermissionDenied.Error(), Error: ErrPairPermissionDenied.Error()})
+		return
+	}
 	if req.ID == "" || req.Name == "" {
 		p.writeResp(tc, pairingResponse{Code: ErrBadCode.Error(), Error: "missing id or name"})
 		return

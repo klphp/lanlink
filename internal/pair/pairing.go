@@ -46,6 +46,8 @@ var (
 	ErrCodeUsed    = errors.New("err.pair.codeUsed")
 	ErrPairDial    = errors.New("err.pair.dialFailed")
 	ErrPairRemote  = errors.New("err.pair.remoteError")
+	// ErrPairPermissionDenied 本机「操作权限 = 禁止」时拒收自动信任握手。
+	ErrPairPermissionDenied = errors.New("err.pair.permissionDenied: operation permission denied")
 )
 
 // pairingRequest 一行 JSON 配对请求。公钥由 TLS 客户端证书承载；
@@ -83,6 +85,9 @@ type PairingOptions struct {
 	Now func() time.Time
 	// Logger nil 用 slog.Default()。
 	Logger *slog.Logger
+	// OpPerm 本机操作权限读取函数（返回 "allow" / "deny"）；nil 视为 allow。
+	// 禁止时连同自动信任握手（trust）也拒收，不往 peers.json 写记录。
+	OpPerm func() string
 }
 
 // Pairing 配对服务端：持有本机待用的一次性配对码并监听配对端口。
@@ -94,6 +99,7 @@ type Pairing struct {
 	trust  int // 可信通道实际端口（写进配对响应）
 	now    func() time.Time
 	logger *slog.Logger
+	opPerm func() string
 
 	mu       sync.Mutex
 	code     string // 当前待用的码（"" 表示没有待用码）
@@ -114,6 +120,7 @@ func NewPairing(ident *Identity, peers *Peers, opts PairingOptions) *Pairing {
 		trust:  opts.TrustPort,
 		now:    opts.Now,
 		logger: opts.Logger,
+		opPerm: opts.OpPerm,
 	}
 	if p.now == nil {
 		p.now = time.Now
