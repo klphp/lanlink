@@ -186,7 +186,8 @@ func main() {
 			OwnID: deviceID,
 			Verify: func(id, addr string, port, pairPort int) bool {
 				if verifier == nil {
-					return false
+					// 配对通道没起来（身份缺失/端口占用）：保持旧行为，不额外拦发现。
+					return true
 				}
 				return verifier.Allow(id, addr, port, pairPort)
 			},
