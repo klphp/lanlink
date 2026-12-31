@@ -3,6 +3,7 @@ package pair
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net"
 	"path/filepath"
 	"sort"
@@ -58,10 +59,14 @@ func newLivenessFixture(t *testing.T, opts LivenessOptions, mutate func(p *Peer)
 	}
 
 	var off atomic.Int64
+	portOf := opts.PairPortOf
+	if portOf == nil {
+		portOf = func(id string) int { return peerSrv.Port() }
+	}
 	o := LivenessOptions{
 		Log:        opts.Log,
 		TTL:        opts.TTL,
-		PairPortOf: func(id string) int { return peerSrv.Port() },
+		PairPortOf: portOf,
 		OpPerm:     opts.OpPerm,
 		Now:        func() time.Time { return time.Now().Add(time.Duration(off.Load()) * time.Second) },
 	}
@@ -143,5 +148,182 @@ func TestLivenessUnreachablePeerStaysOffline(t *testing.T) {
 	sort.Strings(keys)
 	if len(keys) != 0 {
 		t.Fatalf("探测失败不应留下可达记录：%v", keys)
+	}
+}
+
+// P1-1：三处配对端口来源（发现层 PairPortOf、peers.json 的 pairPort、上次探测
+// 学到的）都没有时，这一轮不探——绝不能拿默认 47532 去连。旧代码那条
+// `return h, DefaultPairingPort, true` 会让下面的 calls 变成 1 并连错端口。
+func TestLivenessNoPairPortSourceSkipsProbe(t *testing.T) {
+	f := newLivenessFixture(t, LivenessOptions{
+		TTL:        60 * time.Second,
+		PairPortOf: func(string) int { return 0 },
+	}, nil)
+	var calls atomic.Int32
+	f.live.identify = func(ctx context.Context, addr, wantID string, ident *Identity) (IdentifyResult, error) {
+		calls.Add(1)
+		return IdentifyResult{}, errors.New("不该发起连接")
+	}
+	f.live.Probe(context.Background())
+	if got := calls.Load(); got != 0 {
+		t.Fatalf("三处都没有配对端口时不得发起连接，实际 dial %d 次", got)
+	}
+	if f.live.Alive(f.peerID) {
+		t.Fatal("没有端口来源时不应判为在线")
+	}
+	if host, port, ok := f.live.target(Peer{ID: f.peerID, Addr: "192.168.0.9:47531"}); ok {
+		t.Fatalf("target 不应给出端口，实际 %s:%d", host, port)
+	}
+}
+
+// P1-1 来源②：发现层没条目（mDNS 不通的现场）时，peers.json 里记下的
+// pairPort 必须让第一轮就探对端口。删掉 target 里的 p.PairPort 分支 → 本轮
+// 直接不探，calls=0、Alive=false。
+func TestLivenessUsesPeerRecordedPairPortOnFirstProbe(t *testing.T) {
+	f := newLivenessFixture(t, LivenessOptions{
+		TTL:        60 * time.Second,
+		PairPortOf: func(string) int { return 0 },
+	}, nil)
+	rec, ok := f.live.peers.Get(f.peerID)
+	if !ok {
+		t.Fatal("fixture 少了配对记录")
+	}
+	rec.PairPort = f.peerSrv.Port()
+	if err := f.live.peers.Add(rec); err != nil {
+		t.Fatalf("写带 pairPort 的记录：%v", err)
+	}
+
+	var calls atomic.Int32
+	var dialed string
+	base := f.live.identify
+	f.live.identify = func(ctx context.Context, addr, wantID string, ident *Identity) (IdentifyResult, error) {
+		calls.Add(1)
+		dialed = addr
+		return base(ctx, addr, wantID, ident)
+	}
+	f.live.Probe(context.Background())
+	if calls.Load() != 1 {
+		t.Fatalf("应发起 1 次探测，实际 %d", calls.Load())
+	}
+	if want := net.JoinHostPort("127.0.0.1", strconv.Itoa(f.peerSrv.Port())); dialed != want {
+		t.Fatalf("应探 peers.json 里记的端口 %s，实际 %s", want, dialed)
+	}
+	if !f.live.Alive(f.peerID) {
+		t.Fatal("探对端口后应判为在线")
+	}
+}
+
+// P1-2：探测失败只清 at、保留学到的 pairPort。第二轮端口仍用学到的那个重试，
+// 并能恢复在线。旧代码 drop 里 `delete(l.alive, id)`，第二轮 target 没端口可用
+// 就返回 ok=false——第二轮根本不会再拨号（calls 停在 1）。
+func TestLivenessKeepsLearnedPortAfterFailureAndRecovers(t *testing.T) {
+	f := newLivenessFixture(t, LivenessOptions{
+		TTL:        60 * time.Second,
+		PairPortOf: func(string) int { return 0 },
+	}, func(p *Peer) { p.PairPort = 0 })
+	rec, ok := f.live.peers.Get(f.peerID)
+	if !ok {
+		t.Fatal("fixture 少了配对记录")
+	}
+	wantPort := f.peerSrv.Port()
+	rec.PairPort = wantPort
+	if err := f.live.peers.Add(rec); err != nil {
+		t.Fatalf("写带 pairPort 的记录：%v", err)
+	}
+
+	var calls atomic.Int32
+	var lastDialed string
+	fail := atomic.Bool{}
+	base := f.live.identify
+	f.live.identify = func(ctx context.Context, addr, wantID string, ident *Identity) (IdentifyResult, error) {
+		calls.Add(1)
+		lastDialed = addr
+		if fail.Load() {
+			return IdentifyResult{}, errors.New("对端临时不在线")
+		}
+		return base(ctx, addr, wantID, ident)
+	}
+
+	// 第一轮：成功，学到 pairPort。
+	f.live.Probe(context.Background())
+	if !f.live.Alive(f.peerID) {
+		t.Fatal("第一轮应探测通过")
+	}
+	// 第二轮：对端临时不可达 → 标离线，但学到的端口不能丢。
+	f.offset.Add(61)
+	fail.Store(true)
+	f.live.Probe(context.Background())
+	if f.live.Alive(f.peerID) {
+		t.Fatal("对端不可达后应标为离线")
+	}
+	f.live.mu.Lock()
+	learned := f.live.alive[f.peerID].pairPort
+	f.live.mu.Unlock()
+	if learned != wantPort {
+		t.Fatalf("探测失败后应保留学到的配对端口 %d，实际 %d", wantPort, learned)
+	}
+	// 第三轮：把 peers.json 里的 pairPort 抹掉（模拟旧记录 / 发现层仍无条目），
+	// 只能靠「学到的端口」重试并恢复在线。
+	rec.PairPort = 0
+	if err := f.live.peers.Add(rec); err != nil {
+		t.Fatalf("改写记录：%v", err)
+	}
+	fail.Store(false)
+	f.live.Probe(context.Background())
+	if calls.Load() != 3 {
+		t.Fatalf("三轮各应拨号 1 次，实际 %d", calls.Load())
+	}
+	if want := net.JoinHostPort("127.0.0.1", strconv.Itoa(wantPort)); lastDialed != want {
+		t.Fatalf("恢复轮应仍用学到的端口 %s，实际 %s", want, lastDialed)
+	}
+	if !f.live.Alive(f.peerID) {
+		t.Fatal("端口正确时应恢复在线")
+	}
+}
+
+// P1-2 复用口径：探测成功学到的端口要进 liveEntry.pairPort，并在下一轮
+// （发现层 PairPortOf 仍为 0、peers.json 没记端口时）被复用；TTL 过期后
+// 记录不删，端口还在，所以 TTL 后重探仍能探对。
+// 删掉 probeOne 里 liveEntry{pairPort: pp} 或 target 里 last 分支 → 第二轮
+// 不拨号，Alive 为 false。
+func TestLivenessReusesLearnedPairPortNextRound(t *testing.T) {
+	var discovered atomic.Int32
+	f := newLivenessFixture(t, LivenessOptions{
+		TTL:        60 * time.Second,
+		PairPortOf: func(string) int { return int(discovered.Load()) },
+	}, func(p *Peer) { p.PairPort = 0 })
+	// 第一轮由发现层给端口（来源①）。
+	discovered.Store(int32(f.peerSrv.Port()))
+
+	var calls atomic.Int32
+	var lastDialed string
+	base := f.live.identify
+	f.live.identify = func(ctx context.Context, addr, wantID string, ident *Identity) (IdentifyResult, error) {
+		calls.Add(1)
+		lastDialed = addr
+		return base(ctx, addr, wantID, ident)
+	}
+	f.live.Probe(context.Background())
+	if !f.live.Alive(f.peerID) {
+		t.Fatal("第一轮应探测通过")
+	}
+	f.live.mu.Lock()
+	learned := f.live.alive[f.peerID].pairPort
+	f.live.mu.Unlock()
+	if learned <= 0 {
+		t.Fatal("探测成功应记下 pairPort")
+	}
+	// 第二轮：发现层条目消失（0），peers.json 也没记端口，只能靠学到的。
+	discovered.Store(0)
+	f.offset.Add(61)
+	f.live.Probe(context.Background())
+	if calls.Load() != 2 {
+		t.Fatalf("第二轮应再拨号 1 次，实际 %d", calls.Load())
+	}
+	if want := net.JoinHostPort("127.0.0.1", strconv.Itoa(learned)); lastDialed != want {
+		t.Fatalf("第二轮应复用学到的端口 %s，实际 %s", want, lastDialed)
+	}
+	if !f.live.Alive(f.peerID) {
+		t.Fatal("TTL 后重探成功应回到在线")
 	}
 }

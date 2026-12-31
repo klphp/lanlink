@@ -298,10 +298,11 @@ func (p *Pairing) serveConn(raw net.Conn) {
 		addr = net.JoinHostPort(host, strconv.Itoa(port))
 	}
 	peer := Peer{
-		ID:     req.ID,
-		Name:   req.Name,
-		PubKey: base64.StdEncoding.EncodeToString(pub),
-		Addr:   addr,
+		ID:       req.ID,
+		Name:     req.Name,
+		PubKey:   base64.StdEncoding.EncodeToString(pub),
+		Addr:     addr,
+		PairPort: p.Port(),
 	}
 	if err := p.peers.Add(peer); err != nil {
 		p.logger.Warn("配对写入 peers.json 失败", "err", err)
@@ -317,6 +318,7 @@ func (p *Pairing) serveConn(raw net.Conn) {
 		Name:      p.name,
 		PubKey:    base64.StdEncoding.EncodeToString(p.ident.PublicKey),
 		TrustPort: p.trust,
+		PairPort:  p.Port(),
 	})
 }
 
@@ -464,10 +466,11 @@ func PairAtWithPort(ctx context.Context, addr string, ident *Identity, peers *Pe
 		trustPort = resp.TrustPort
 	}
 	peer := Peer{
-		ID:     resp.ID,
-		Name:   resp.Name,
-		PubKey: base64.StdEncoding.EncodeToString(pub),
-		Addr:   net.JoinHostPort(host, strconv.Itoa(trustPort)),
+		ID:       resp.ID,
+		Name:     resp.Name,
+		PubKey:   base64.StdEncoding.EncodeToString(pub),
+		Addr:     net.JoinHostPort(host, strconv.Itoa(trustPort)),
+		PairPort: resp.PairPort,
 	}
 	if err := peers.Add(peer); err != nil {
 		return Peer{}, fmt.Errorf("写入 peers.json 失败：%w", err)
