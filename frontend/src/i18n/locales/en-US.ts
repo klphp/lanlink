@@ -241,7 +241,6 @@ export const enUS: Record<string, string> = {
   "err.mcp.jobNotFound": "That job wasn't found; it may have finished already.",
   "err.mcp.tooLarge": "The content is too large for the limit.",
 
-  "controlStop.beingControlled": "This device is under remote control",
   "controlStop.stopButton": "Stop control",
   "err.input.stopped": "The other device stopped accepting remote control on this computer.",
 
