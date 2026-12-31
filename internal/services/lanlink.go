@@ -242,35 +242,15 @@ func (s *LanlinkService) PickScreenshotDir() (string, error) {
 
 // PickSendFiles 弹出多选文件框，返回选中的文件绝对路径列表。
 //
-// 用户取消返回 (nil, nil)。托盘菜单（accessory 形态）里弹对话框必须挂到当前
-// 窗口（AttachToWindow），否则不前置 —— 与 pickDirectory 同一处理。
+// 用户取消返回 (nil, nil)。托盘菜单（accessory 形态）里弹对话框必须挂到宿主
+// 窗口（AttachToWindow），否则不前置。宿主窗口由托盘回调先经
+// resolveHostWindow 取好、用 SetSendFilesHost 写进来（见 sendfiles.go）；
+// 没写就用当前窗口兜底。
 func (s *LanlinkService) PickSendFiles() ([]string, error) {
 	if s == nil {
 		return nil, ErrUnavailable
 	}
-	app := application.Get()
-	if app == nil {
-		return nil, ErrUnavailable
-	}
-	dlg := app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
-		CanChooseFiles:          true,
-		AllowsMultipleSelection: true,
-		Title:                   "选择要发送的文件",
-	})
-	if w := app.Window.Current(); w != nil {
-		dlg.AttachToWindow(w)
-	}
-	paths, err := dlg.PromptForMultipleSelection()
-	if err != nil {
-		if strings.Contains(strings.ToLower(err.Error()), "cancel") {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("%w: %w", ErrSharedPickFailed, err)
-	}
-	if len(paths) == 0 {
-		return nil, nil
-	}
-	return paths, nil
+	return openSendFileDialog(currentSendFilesHost())
 }
 
 // pickDirectory 系统目录选择框的公共实现：用户取消返回 ("", nil)，路径转成
