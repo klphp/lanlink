@@ -54,7 +54,7 @@ func TestUpdateSettingsValidatesAndAppliesLimit(t *testing.T) {
 
 	v := settings.Default()
 	v.OpPermission = settings.OpPermissionDeny
-	v.ClipboardLimit = 5
+	v.DeviceName = "updated"
 	if err := svc.UpdateSettings(v); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
@@ -62,11 +62,12 @@ func TestUpdateSettingsValidatesAndAppliesLimit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("st.Get: %v", err)
 	}
-	if got.OpPermission != settings.OpPermissionDeny || got.ClipboardLimit != 5 {
+	if got.OpPermission != settings.OpPermissionDeny || got.DeviceName != "updated" {
 		t.Fatalf("写入没生效：%+v", got)
 	}
-	if clip.Limit() != 5 {
-		t.Fatalf("剪贴板上限没跟着改：got %d want 5", clip.Limit())
+	if got.ClipboardLimit != settings.FixedClipboardLimit || clip.Limit() != settings.FixedClipboardLimit {
+		t.Fatalf("剪贴板上限应固定为 %d：settings=%d clip=%d",
+			settings.FixedClipboardLimit, got.ClipboardLimit, clip.Limit())
 	}
 
 	bad := settings.Default()

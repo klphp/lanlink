@@ -378,7 +378,8 @@ func (s *LanlinkService) GetSettings() (settings.Settings, error) {
 // UpdateSettings 整体保存本机设置。取值校验由后端做（前端不重复校验），
 // 校验失败时错误里点名是哪个字段。
 //
-// 剪贴板上限改了就同步给正在跑的剪贴板历史：否则要重启才生效。
+// 剪贴板条数固定 99（不再随设置变），这里仍同步一次上限，
+// 免得运行中的历史队列用的还是旧值。
 func (s *LanlinkService) UpdateSettings(v settings.Settings) error {
 	if s == nil || s.settings == nil {
 		return ErrSettingsUnavailable
@@ -398,7 +399,8 @@ func (s *LanlinkService) UpdateSettings(v settings.Settings) error {
 		}
 	}
 	if s.clip != nil {
-		if err := s.clip.SetLimit(v.ClipboardLimit); err != nil {
+		// 剪贴板条数固定 99（settings.FixedClipboardLimit）：写死的值，不从设置里读。
+		if err := s.clip.SetLimit(settings.FixedClipboardLimit); err != nil {
 			return fmt.Errorf("%w: %w", ErrClipboardLimitFailed, err)
 		}
 	}

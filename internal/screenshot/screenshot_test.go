@@ -5,7 +5,6 @@ import (
 	"errors"
 	"image"
 	"image/color"
-	"image/jpeg"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -216,17 +215,17 @@ func TestCaptureNameCollisionAddsSuffix(t *testing.T) {
 	}
 }
 
-func TestCaptureJPEGFormatFromSettings(t *testing.T) {
+func TestCaptureFormatIsFixedPNG(t *testing.T) {
+	// 截屏格式固定 png：旧 settings.json 里写着 jpeg 也按 png 走（settings 层归一）。
 	dir := t.TempDir()
 	st, err := settings.New(t.TempDir())
 	if err != nil {
 		t.Fatalf("settings.New: %v", err)
 	}
-	v := settings.Default()
-	v.ScreenshotDir = "~/Pictures/LanLink"
-	v.ScreenshotFormat = settings.FormatJPEG
-	if err := st.Set(v); err != nil {
-		t.Fatalf("settings.Set: %v", err)
+	// 直接写旧文件：绕开 Set 的固定值校验，模拟旧版本留下的 jpeg。
+	legacy := `{"screenshotDir":"~/Pictures/LanLink","screenshotFormat":"jpeg"}`
+	if err := os.WriteFile(filepath.Join(st.Path()), []byte(legacy), 0o600); err != nil {
+		t.Fatalf("写旧 settings.json: %v", err)
 	}
 
 	be := &fakeBackend{
@@ -234,56 +233,43 @@ func TestCaptureJPEGFormatFromSettings(t *testing.T) {
 		imgs:     map[string]*image.RGBA{"1": solid(4, 4, color.RGBA{9, 9, 9, 255})},
 		granted:  true,
 	}
-	// 不传 Dir：走 settings 的 screenshotDir（展开 ~ 后落到临时目录外，
-	// 这里改成显式注入的临时目录，只验证格式与扩展名来自 settings）。
 	s := New(Options{Settings: st, Backend: be, Now: fixedNow})
 	dirFn, format := s.effective()
-	_ = dirFn
-	if format != settings.FormatJPEG {
-		t.Fatalf("格式应取自 settings（jpeg），实际 %q", format)
+	if format != settings.FixedScreenshotFormat {
+		t.Fatalf("格式应固定为 %s（旧值 jpeg 按 png 走），实际 %q", settings.FixedScreenshotFormat, format)
 	}
 	if !strings.HasSuffix(dirFn, filepath.Join("Pictures", "LanLink")) {
 		t.Fatalf("目录应取自 settings（~/Pictures/LanLink），实际 %s", dirFn)
 	}
 
-	// 真正落盘用临时目录，验证 JPEG 扩展名与可解码。
 	s2 := newTestService(t, be, dir, st)
 	img, err := s2.Capture("1")
 	if err != nil {
 		t.Fatalf("Capture: %v", err)
 	}
-	if img.Format != settings.FormatJPEG {
-		t.Fatalf("格式应为 jpeg，实际 %q", img.Format)
+	if img.Format != settings.FixedScreenshotFormat {
+		t.Fatalf("格式应为 %s，实际 %q", settings.FixedScreenshotFormat, img.Format)
 	}
-	if want := "Screen-20250307-090503.jpg"; filepath.Base(img.Path) != want {
-		t.Fatalf("JPEG 文件名应为 %s，实际 %s", want, filepath.Base(img.Path))
+	if want := "Screen-20250307-090503.png"; filepath.Base(img.Path) != want {
+		t.Fatalf("文件名应为 %s，实际 %s", want, filepath.Base(img.Path))
 	}
-	if _, err := jpeg.Decode(bytes.NewReader(img.Data)); err != nil {
-		t.Fatalf("返回字节不是合法 JPEG：%v", err)
+	if _, err := png.Decode(bytes.NewReader(img.Data)); err != nil {
+		t.Fatalf("返回字节不是合法 PNG：%v", err)
 	}
 }
 
 func TestNormalizeFormatAndFileName(t *testing.T) {
-	cases := []struct {
-		in, want string
-	}{
-		{"png", settings.FormatPNG},
-		{"jpeg", settings.FormatJPEG},
-		{"JPEG", settings.FormatJPEG},
-		{" jpeg ", settings.FormatJPEG},
-		{"webp", settings.FormatPNG},
-		{"", settings.FormatPNG},
-	}
-	for _, c := range cases {
-		if got := normalizeFormat(c.in); got != c.want {
-			t.Errorf("normalizeFormat(%q) = %q，want %q", c.in, got, c.want)
+	// 无论传什么（含旧值 jpeg），一律 png。
+	for _, in := range []string{"png", "jpeg", "JPEG", " jpeg ", "webp", ""} {
+		if got := normalizeFormat(in); got != settings.FixedScreenshotFormat {
+			t.Errorf("normalizeFormat(%q) = %q，want %q", in, got, settings.FixedScreenshotFormat)
 		}
 	}
 	if got := fileName(fixedNow(), settings.FormatPNG); got != "Screen-20250307-090503.png" {
 		t.Errorf("PNG 文件名不符：%s", got)
 	}
-	if got := fileName(fixedNow(), settings.FormatJPEG); got != "Screen-20250307-090503.jpg" {
-		t.Errorf("JPEG 文件名不符：%s", got)
+	if got := fileName(fixedNow(), settings.FormatJPEG); got != "Screen-20250307-090503.png" {
+		t.Errorf("格式已固定 png，旧值 jpeg 也应给 .png：%s", got)
 	}
 }
 

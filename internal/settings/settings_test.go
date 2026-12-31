@@ -81,9 +81,9 @@ func TestSetGetRoundTripAndBackup(t *testing.T) {
 	want.DeviceName = "study-box"
 	want.ConfigMode = ConfigModeFollow
 	want.OpPermission = OpPermissionDeny
-	want.ClipboardLimit = 25
+	want.ClipboardLimit = FixedClipboardLimit
 	want.ScreenshotDir = "~/Pictures/shots"
-	want.ScreenshotFormat = FormatJPEG
+	want.ScreenshotFormat = FixedScreenshotFormat
 	want.AutoStart = true
 	if err := st.Set(want); err != nil {
 		t.Fatalf("第一次 Set 失败: %v", err)
@@ -117,7 +117,7 @@ func TestSetGetRoundTripAndBackup(t *testing.T) {
 
 	// 第二次写给不同值：旧的第一次的内容进 .bak
 	second := want
-	second.ClipboardLimit = 42
+	second.DeviceName = "study-box-2"
 	if err := st.Set(second); err != nil {
 		t.Fatalf("第二次 Set 失败: %v", err)
 	}
@@ -125,11 +125,11 @@ func TestSetGetRoundTripAndBackup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("第二次写入后该有 .bak: %v", err)
 	}
-	if !strings.Contains(string(bak), `"clipboardLimit": 25`) {
+	if !strings.Contains(string(bak), `"deviceName": "study-box"`) {
 		t.Errorf(".bak 应为上一次写入的内容，实际:\n%s", bak)
 	}
-	if got, _ := st.Get(); got.ClipboardLimit != 42 {
-		t.Errorf("第二次写入后 clipboardLimit 应为 42，实际 %d", got.ClipboardLimit)
+	if got, _ := st.Get(); got.DeviceName != "study-box-2" {
+		t.Errorf("第二次写入后 deviceName 应为 study-box-2，实际 %q", got.DeviceName)
 	}
 	if _, err := os.Stat(path + tmpSuffix); !os.IsNotExist(err) {
 		t.Errorf("成功写入后不该留 .tmp，stat err=%v", err)
@@ -150,9 +150,9 @@ func TestConcurrencyTwentyGoroutines(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			// 每个 goroutine 各改自己的那一份：增量靠 Patch 的读改写完成，
-			// 锁没生效就会丢增量。
+			// 锁没生效就会丢增量。（用 deviceName 做增量，clipboardLimit 已固定。）
 			if _, err := st.Patch(func(s *Settings) error {
-				s.ClipboardLimit++
+				s.DeviceName += "x"
 				return nil
 			}); err != nil {
 				errs <- err
@@ -173,8 +173,8 @@ func TestConcurrencyTwentyGoroutines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get 失败: %v", err)
 	}
-	if want := 99 + n; got.ClipboardLimit != want {
-		t.Errorf("并发 Patch 后 clipboardLimit 应为 %d，实际 %d（有更新丢失）", want, got.ClipboardLimit)
+	if want := strings.Repeat("x", n); got.DeviceName != want {
+		t.Errorf("并发 Patch 后 deviceName 应为 %d 个 x，实际 %q（有更新丢失）", n, got.DeviceName)
 	}
 }
 
@@ -224,7 +224,7 @@ func TestCorruptAfterGoodReadKeepsLastGood(t *testing.T) {
 	if err := st.Set(Default()); err != nil {
 		t.Fatalf("Set 失败: %v", err)
 	}
-	if _, err := st.Patch(func(s *Settings) error { s.ClipboardLimit = 7; return nil }); err != nil {
+	if _, err := st.Patch(func(s *Settings) error { s.DeviceName = "patch-1"; return nil }); err != nil {
 		t.Fatalf("Patch 失败: %v", err)
 	}
 	last, err := st.Get()
@@ -261,7 +261,7 @@ func TestUnknownFieldsPreserved(t *testing.T) {
 	if _, err := st.Get(); err != nil {
 		t.Fatalf("带未知字段的文件应能读: %v", err)
 	}
-	if _, err := st.Patch(func(s *Settings) error { s.ClipboardLimit = 50; return nil }); err != nil {
+	if _, err := st.Patch(func(s *Settings) error { s.DeviceName = "unknown-preserved"; return nil }); err != nil {
 		t.Fatalf("Patch 失败: %v", err)
 	}
 	onDisk := readFile(t, path)
@@ -275,7 +275,7 @@ func TestUnknownFieldsPreserved(t *testing.T) {
 	if err != nil {
 		t.Fatalf("写回后应可读: %v", err)
 	}
-	if got.ConfigMode != ConfigModeFollow || got.ClipboardLimit != 50 {
+	if got.ConfigMode != ConfigModeFollow || got.DeviceName != "unknown-preserved" {
 		t.Errorf("已知字段不对: %+v", got)
 	}
 }
@@ -349,8 +349,11 @@ func TestExternalChangeReloads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("手工改完后应能读: %v", err)
 	}
-	if got.ClipboardLimit != 11 || got.ConfigMode != ConfigModeFollow || got.OpPermission != OpPermissionDeny || !got.AutoStart || got.DeviceName != "edited" {
+	if got.ClipboardLimit != FixedClipboardLimit || got.ConfigMode != ConfigModeFollow || got.OpPermission != OpPermissionDeny || !got.AutoStart || got.DeviceName != "edited" {
 		t.Errorf("外部改动没有生效: %+v", got)
+	}
+	if got.ScreenshotFormat != FixedScreenshotFormat {
+		t.Errorf("文件里的 jpeg 应按 %s 跑，实际 %q", FixedScreenshotFormat, got.ScreenshotFormat)
 	}
 }
 

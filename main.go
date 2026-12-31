@@ -312,14 +312,9 @@ func main() {
 			// ── 剪贴板历史（后端层，本轮不接界面）──
 			//
 			// 历史存 os.UserConfigDir()/lanlink/clipboard.json（0600、原子写），
-			// 上限取本机设置里的 clipboardLimit（默认 99）。已配对设备之间走上面
+			// 上限固定 99（settings.FixedClipboardLimit，不读设置）。已配对设备之间走上面
 			// 这条可信通道推送新增/锁定变化；「操作权限 = 禁止」时拒收远端请求。
-			clipLimit := settings.Default().ClipboardLimit
-			if settingsStore != nil {
-				if s, gerr := settingsStore.Get(); gerr == nil {
-					clipLimit = s.ClipboardLimit
-				}
-			}
+			clipLimit := settings.FixedClipboardLimit
 			if clipStore, cerr := clipboard.New("", clipLimit); cerr != nil {
 				slog.Warn("剪贴板历史不可用（文件保持原样，不覆盖）", "err", cerr)
 			} else {
@@ -451,8 +446,8 @@ func main() {
 				},
 				OnApplied: func(next settings.Settings) {
 					if svcClip != nil {
-						if lerr := svcClip.SetLimit(next.ClipboardLimit); lerr != nil {
-							slog.Warn("远程改剪贴板条数上限后应用到历史失败", "err", lerr)
+						if lerr := svcClip.SetLimit(settings.FixedClipboardLimit); lerr != nil {
+							slog.Warn("远程改设置后重置剪贴板条数上限失败", "err", lerr)
 						}
 					}
 				},

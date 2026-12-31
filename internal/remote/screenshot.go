@@ -616,18 +616,13 @@ func (c *Client) dirAndFormat() (string, string) {
 		}
 	}
 	def := settings.Default()
-	dir, format := def.ScreenshotDir, def.ScreenshotFormat
+	dir, format := def.ScreenshotDir, settings.FixedScreenshotFormat
 	if c.st != nil {
 		v, err := c.st.Get()
 		if err != nil {
 			c.log.Warn("读本机设置失败，截屏保存目录用默认值", "err", err)
-		} else {
-			if strings.TrimSpace(v.ScreenshotDir) != "" {
-				dir = v.ScreenshotDir
-			}
-			if strings.TrimSpace(v.ScreenshotFormat) != "" {
-				format = v.ScreenshotFormat
-			}
+		} else if strings.TrimSpace(v.ScreenshotDir) != "" {
+			dir = v.ScreenshotDir
 		}
 	}
 	if strings.TrimSpace(dir) == "" {
@@ -636,22 +631,13 @@ func (c *Client) dirAndFormat() (string, string) {
 	return expandHome(dir), normalizeFormat(format)
 }
 
-// format 本机设置里的截图格式（取不到用默认 png）。
+// format 截图格式。已固定 png，不再读设置。
 func (c *Client) format() string {
-	format := settings.Default().ScreenshotFormat
-	if c.st != nil {
-		if v, err := c.st.Get(); err == nil && strings.TrimSpace(v.ScreenshotFormat) != "" {
-			format = v.ScreenshotFormat
-		}
-	}
-	return normalizeFormat(format)
+	return settings.FixedScreenshotFormat
 }
 
 func normalizeFormat(f string) string {
-	if strings.EqualFold(strings.TrimSpace(f), settings.FormatJPEG) {
-		return settings.FormatJPEG
-	}
-	return settings.FormatPNG
+	return settings.FixedScreenshotFormat
 }
 
 func expandHome(p string) string {
