@@ -69,12 +69,12 @@ const ProtocolVersion = "1"
 
 // 单条请求/响应的长度上限与读写超时。
 //
-// 通道一条请求就是一行 JSON。剪贴板条目（图片 base64 内联）可能上百 KB，
-// 上限取 2MB 这个有界值：足够装下常见截图，又不至于让单条请求打爆内存。
+// 通道一条请求就是一行 JSON。剪贴板条目（图片 base64 内联）可能十几 MB：
+// 全屏 PNG 截图 13MB，base64 后 17.6MB。上限取 32MB 这个有界值。
 // 超限时收发两端都要给出「条目 N 字节超过通道上限 M」的明确错误，
 // 不能只回 "invalid json"。
 const (
-	maxLineBytes = 2 << 20
+	maxLineBytes = 32 << 20
 	ioTimeout    = 10 * time.Second
 )
 
