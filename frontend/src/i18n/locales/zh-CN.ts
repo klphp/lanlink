@@ -110,6 +110,23 @@ export const zhCN: Record<string, string> = {
   "settings.remote.uploaded": "已上传：",
   "settings.remote.deleted": "已删除：",
 
+  // ── 设置 · 远程设置 ──
+  "settings.remoteSettings.banner": "正在修改 {device} 的设置",
+  "settings.remoteSettings.backLocal": "返回本机设置",
+  "settings.remoteSettings.entry": "远程设置",
+  "settings.remoteSettings.entryHint": "选一台已配对的设备，改那台设备上的设置。",
+  "settings.remoteSettings.choose": "选择设备",
+  "settings.remoteSettings.title": "可远程修改的设置",
+  "settings.remoteSettings.note": "保存后写到那台设备上；权限与开机自启动只能在它本机改。",
+  "settings.remoteSettings.screenshotFormat": "截图格式",
+  "settings.remoteSettings.clipboardLimit": "剪贴板历史条数",
+  "settings.remoteSettings.save": "保存到那台设备",
+  "settings.remoteSettings.saving": "保存中…",
+  "settings.remoteSettings.saved": "已保存",
+  "settings.remoteSettings.noChanges": "没有改动",
+  "settings.remoteSettings.loading": "正在读那台设备的设置…",
+  "settings.remoteSettings.retry": "重试",
+
   // ── 设置 · MCP 接口 ──
   "settings.mcp.title": "MCP 接口",
   "settings.mcp.hint": "打开后本机的 MCP 工具会通过本地回环地址提供给外部调用。",
@@ -200,6 +217,7 @@ export const zhCN: Record<string, string> = {
   "err.settings.updateFailed": "保存本机设置失败。",
   "err.settings.remoteDenied": "这台设备的操作权限是「禁止」，远程读写它的设置被拒绝了。",
   "err.settings.notFollow": "这台设备的配置修改权限是「自主」，不接受远程改它的设置。",
+  "err.settings.fieldNotAllowed": "这个设置项不允许远程修改。",
   "err.autostart.unsupported": "当前平台不支持开机自启动。",
   "err.autostart.enableFailed": "开机自启动没能打开，系统那边拒绝了。",
   "err.autostart.disableFailed": "开机自启动没能关掉，系统那边拒绝了。",

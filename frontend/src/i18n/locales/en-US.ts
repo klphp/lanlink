@@ -99,6 +99,23 @@ export const enUS: Record<string, string> = {
   "settings.remote.uploaded": "Uploaded:",
   "settings.remote.deleted": "Deleted:",
 
+  // ── Settings · Remote settings ──
+  "settings.remoteSettings.banner": "Changing settings on {device}",
+  "settings.remoteSettings.backLocal": "Back to this device",
+  "settings.remoteSettings.entry": "Remote settings",
+  "settings.remoteSettings.entryHint": "Pick a paired device to change settings on it.",
+  "settings.remoteSettings.choose": "Choose a device",
+  "settings.remoteSettings.title": "Settings you can change remotely",
+  "settings.remoteSettings.note": "Saving writes to that device; permissions and launch at login can only be changed on it.",
+  "settings.remoteSettings.screenshotFormat": "Screenshot format",
+  "settings.remoteSettings.clipboardLimit": "Clipboard history size",
+  "settings.remoteSettings.save": "Save to that device",
+  "settings.remoteSettings.saving": "Saving…",
+  "settings.remoteSettings.saved": "Saved",
+  "settings.remoteSettings.noChanges": "No changes",
+  "settings.remoteSettings.loading": "Reading that device's settings…",
+  "settings.remoteSettings.retry": "Retry",
+
   // ── Settings · MCP interface ──
   "settings.mcp.title": "MCP interface",
   "settings.mcp.hint": "When on, this computer's MCP tools are exposed on a local loopback address for external callers.",
@@ -192,6 +209,7 @@ export const enUS: Record<string, string> = {
   "err.settings.updateFailed": "Couldn't save the local settings.",
   "err.settings.remoteDenied": "This device has Operation Permission set to Deny, so reading or changing its settings remotely was refused.",
   "err.settings.notFollow": "This device keeps its own settings (Config Edit Permission is Local), so it doesn't accept remote changes.",
+  "err.settings.fieldNotAllowed": "This setting can't be changed remotely.",
   "err.autostart.unsupported": "This platform doesn't support launching at login.",
   "err.autostart.enableFailed": "Couldn't turn on launch at login — the system refused it.",
   "err.autostart.disableFailed": "Couldn't turn off launch at login — the system refused it.",

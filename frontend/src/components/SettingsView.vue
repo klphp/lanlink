@@ -5,14 +5,19 @@
  * 刻意保持窄：设置项越多，真正要改的东西越难找。开发辅助信息（本地接口
  * 地址、怎么加 Nuxt UI 组件）不属于用户设置，已经挪走。
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { Events } from "@wailsio/runtime";
 import { Check, Loader2, Download, AlertCircle, CheckCircle2, Languages } from "@lucide/vue";
+import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
+import type { Device } from "../../bindings/github.com/klphp/lanlink/internal/services/models.js";
 import { setTheme, useTheme, type ThemeMode } from "../composables/useTheme";
 import { useI18n } from "../i18n";
+import { formatError } from "../utils/formatError";
 import LocalSettingsPanel from "./LocalSettingsPanel.vue";
 import DevicePairingPanel from "./DevicePairingPanel.vue";
 import SharedDirsPanel from "./SharedDirsPanel.vue";
 import RemoteSharedPanel from "./RemoteSharedPanel.vue";
+import RemoteSettingsPanel from "./RemoteSettingsPanel.vue";
 import McpPanel from "./McpPanel.vue";
 
 type AppInfo = {
@@ -65,6 +70,95 @@ const themeOptions: { value: ThemeMode; labelKey: string }[] = [
   { value: "light", labelKey: "settings.theme.light" },
   { value: "dark", labelKey: "settings.theme.dark" },
 ];
+
+// ── 远程模式 ──
+//
+// 进入方式三条（Go 侧和托盘任一条到位都能用）：
+//   ① 打开窗口时 URL 带 ?view=settings&remote=<deviceID>
+//   ② mount 后调 RemoteSettingsTarget() 取托盘选中的设备（Go 侧正在加，
+//      bindings 里可能还没有这个函数 —— 所以是可选调用，找不到就跳过）
+//   ③ 本机模式下顶部的「远程设置」下拉，列出已配对设备，点一台进远程模式
+// 窗口已经开着时托盘切设备走 wails 事件 lanlink:remote-settings（data 是 deviceID）。
+const remoteDeviceId = ref("");
+const remoteDeviceName = ref("");
+const remoteDevices = ref<Device[]>([]);
+const remoteDevicesLoading = ref(false);
+const remoteMenuOpen = ref(false);
+const remoteEnterError = ref("");
+const isRemote = computed(() => remoteDeviceId.value !== "");
+
+function pickDeviceName(id: string): string {
+  return remoteDevices.value.find((d) => d.id === id)?.name || id;
+}
+
+function enterRemote(id: string, name?: string) {
+  const target = (id ?? "").trim();
+  if (!target) return;
+  remoteDeviceId.value = target;
+  remoteDeviceName.value = name || pickDeviceName(target);
+  remoteMenuOpen.value = false;
+  remoteEnterError.value = "";
+}
+
+function exitRemote() {
+  remoteDeviceId.value = "";
+  remoteDeviceName.value = "";
+}
+
+async function loadRemoteDevices() {
+  remoteDevicesLoading.value = true;
+  try {
+    const list = await LanlinkService.ListDevices();
+    remoteDevices.value = (Array.isArray(list) ? list : []).filter((d) => d.paired);
+  } catch (e) {
+    remoteEnterError.value = formatError(e);
+  } finally {
+    remoteDevicesLoading.value = false;
+  }
+}
+
+/** 托盘已选中的远程设备：后端是「读后清空」的 pending 语义，取一次少一个。 */
+async function pullRemoteTarget(): Promise<boolean> {
+  try {
+    const id = await LanlinkService.RemoteSettingsTarget();
+    if (typeof id === "string" && id.trim()) {
+      enterRemote(id);
+      return true;
+    }
+  } catch {
+    /* 取不到（绑定没到位/后端未就绪）：不影响本机设置页 */
+  }
+  return false;
+}
+
+let offRemoteEvent: (() => void) | undefined;
+
+onMounted(async () => {
+  // ① URL 查询参数（托盘打开窗口走这条）
+  const fromUrl = new URLSearchParams(location.search).get("remote");
+  if (fromUrl) enterRemote(fromUrl);
+
+  // ③ 兜底入口的设备列表
+  void loadRemoteDevices();
+
+  // ② 托盘指定的目标设备（后端 pending，读后清空）。URL 已经指定时不再取，
+  //    免得旧 pending 把刚点开的设备顶掉。
+  if (!fromUrl) await pullRemoteTarget();
+
+  // 窗口已经开着时托盘换设备：事件只是「有变化」的通知，设备 ID 以
+  // RemoteSettingsTarget() 取走的为准（读后清空），取不到再用事件带的 data。
+  offRemoteEvent = Events.On("lanlink:remote-settings", async (ev: any) => {
+    const taken = await pullRemoteTarget();
+    if (taken) return;
+    const d = ev?.data;
+    const id = typeof d === "string" ? d : (d?.deviceID ?? d?.id ?? "");
+    if (typeof id === "string" && id.trim()) enterRemote(id);
+  });
+});
+
+onUnmounted(() => {
+  offRemoteEvent?.();
+});
 
 // ── 更新 ──
 type UpdateResult = {
@@ -146,145 +240,226 @@ async function installUpdate() {
 
 <template>
   <div class="w-full space-y-4 p-6">
-    <!-- ── 本机设置 ── -->
-    <LocalSettingsPanel />
-
-    <!-- ── 设备与配对 ── -->
-    <DevicePairingPanel />
-
-    <!-- ── 共享目录 ── -->
-    <SharedDirsPanel />
-
-    <!-- ── 其它设备的共享目录 ── -->
-    <RemoteSharedPanel />
-
-    <!-- ── MCP 接口 ── -->
-    <McpPanel />
-
-    <!-- ── 外观 ── -->
-    <div class="rounded-lg border border-border bg-card p-6">
-      <h2 class="mb-3 text-sm font-semibold">{{ t("settings.appearance") }}</h2>
-      <div class="flex gap-2">
-        <button
-          v-for="opt in themeOptions"
-          :key="opt.value"
-          type="button"
-          class="flex-1 rounded-md border px-3 py-2 text-xs transition-colors"
-          :class="
-            mode === opt.value
-              ? 'border-primary bg-primary text-primary-foreground'
-              : 'border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground'
-          "
-          @click="setTheme(opt.value)"
-        >
-          {{ t(opt.labelKey) }}
-        </button>
-      </div>
-    </div>
-
-    <!-- ── 语言 ──
-         只有 i18n 启用、且配了两种以上语言时才出现。默认配置下这一块
-         完全不存在，界面和没有多语言时一样。 -->
-    <div v-if="showLanguage" class="rounded-lg border border-border bg-card p-6">
-      <h2 class="mb-1 text-sm font-semibold">{{ t("settings.language") }}</h2>
-      <div class="flex flex-wrap gap-2">
-        <button
-          v-for="l in available"
-          :key="l"
-          type="button"
-          class="flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs transition-colors"
-          :class="
-            locale === l
-              ? 'border-primary bg-primary text-primary-foreground'
-              : 'border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground'
-          "
-          @click="setLocale(l)"
-        >
-          <Languages v-if="locale === l" :size="12" :stroke-width="1.75" />
-          {{ localeNames[l] ?? l }}
-        </button>
-      </div>
-    </div>
-
-    <!-- ── 更新 ── -->
-    <div class="rounded-lg border border-border bg-card p-6">
-      <div class="mb-3 flex items-baseline justify-between">
-        <h2 class="text-sm font-semibold">{{ t("settings.update") }}</h2>
-        <span class="font-mono text-xs text-muted-foreground">v{{ props.info?.version ?? "—" }}</span>
-      </div>
-
-      <!-- 发现新版本 -->
-      <div v-if="state === 'available' && result" class="space-y-3">
-        <div class="flex items-center gap-2 text-xs">
-          <Download :size="14" class="text-primary" />
-          <span>
-            {{ t("settings.updateAvailable") }}
-            <strong class="font-mono">v{{ result.version }}</strong>
-          </span>
-        </div>
-        <pre
-          v-if="result.notes"
-          class="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-sans text-xs text-muted-foreground"
-          >{{ result.notes }}</pre
-        >
-        <button
-          type="button"
-          class="flex w-full items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
-          :disabled="installing"
-          @click="installUpdate"
-        >
-          <Loader2 v-if="installing" :size="13" class="animate-spin" />
-          <Download v-else :size="13" />
+    <!-- ── 远程模式横幅 ── -->
+    <div
+      v-if="isRemote"
+      class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3"
+    >
+      <div class="flex min-w-0 flex-1 items-center gap-2 text-sm">
+        <span class="shrink-0 text-blue-600 dark:text-blue-400">●</span>
+        <span class="min-w-0 truncate">
           {{
-            installing
-              ? t("settings.processing")
-              : result.autoInstall
-                ? t("settings.downloadAndInstall")
-                : t("settings.goToDownload")
+            t("settings.remoteSettings.banner").replace(
+              "{device}",
+              remoteDeviceName || remoteDeviceId,
+            )
           }}
-        </button>
-        <p v-if="!result.autoInstall" class="text-xs text-muted-foreground">
-          {{ t("settings.downloadHint") }}
-        </p>
+        </span>
       </div>
-
-      <!-- 已是最新 -->
-      <div
-        v-else-if="state === 'uptodate'"
-        class="flex items-center gap-2 text-xs text-muted-foreground"
-      >
-        <CheckCircle2 :size="14" class="text-primary" />
-        <span>{{ t("settings.upToDate") }}</span>
-      </div>
-
-      <!-- 出错（含网络不通） -->
-      <div
-        v-else-if="state === 'error'"
-        class="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs"
-      >
-        <AlertCircle :size="14" class="mt-0.5 shrink-0 text-destructive" />
-        <span class="select-text">{{ errorMsg || t("settings.checkFailed") }}</span>
-      </div>
-
-      <p v-else class="mb-3 text-xs text-muted-foreground">
-        {{
-          updateConfigured
-            ? t("settings.updateIdle")
-            : t("settings.updateNotConfigured")
-        }}
-      </p>
-
       <button
         type="button"
-        class="mt-3 flex w-full items-center justify-center gap-2 rounded-md border border-border px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-        :disabled="checking"
-        @click="checkUpdate"
+        class="shrink-0 whitespace-nowrap rounded-md border border-border bg-card px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+        @click="exitRemote"
       >
-        <Loader2 v-if="checking" :size="13" class="animate-spin" />
-        <Check v-else :size="13" />
-        {{ checking ? t("settings.checking") : t("settings.checkUpdate") }}
+        {{ t("settings.remoteSettings.backLocal") }}
       </button>
     </div>
 
+    <!-- ── 远程模式：只有白名单里的五项 ── -->
+    <RemoteSettingsPanel v-if="isRemote" :device-id="remoteDeviceId" />
+
+    <!-- ── 本机设置 ── -->
+    <template v-else>
+      <!-- 远程设置入口（兜底：托盘那条没到位也能进） -->
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="min-w-0 flex-1">
+          <div class="text-sm font-medium">{{ t("settings.remoteSettings.entry") }}</div>
+          <div class="text-xs text-muted-foreground">
+            {{ t("settings.remoteSettings.entryHint") }}
+          </div>
+        </div>
+        <div class="relative shrink-0">
+          <button
+            type="button"
+            class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+            :disabled="remoteDevicesLoading"
+            @click="remoteMenuOpen = !remoteMenuOpen"
+          >
+            {{ remoteDevicesLoading ? t("settings.pairing.refreshing") : t("settings.remoteSettings.choose") }}
+          </button>
+          <div
+            v-if="remoteMenuOpen"
+            class="absolute right-0 z-40 mt-1 max-h-64 w-64 max-w-full overflow-y-auto rounded-md border border-border bg-card p-1 shadow-lg"
+          >
+            <div
+              v-if="remoteDevices.length === 0"
+              class="px-2 py-1.5 text-xs text-muted-foreground"
+            >
+              {{ t("settings.remote.noDevices") }}
+            </div>
+            <button
+              v-for="d in remoteDevices"
+              :key="d.id"
+              type="button"
+              class="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
+              @click="enterRemote(d.id, d.name)"
+            >
+              <span class="min-w-0 truncate">{{ d.name || d.id }}</span>
+              <span
+                class="shrink-0 whitespace-nowrap text-xs"
+                :class="d.online ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'"
+              >
+                {{ d.online ? t("settings.pairing.online") : t("settings.pairing.offline") }}
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+      <div
+        v-if="remoteEnterError"
+        class="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs"
+      >
+        <span class="min-w-0 select-text break-all">{{ remoteEnterError }}</span>
+      </div>
+
+      <LocalSettingsPanel />
+
+      <!-- ── 设备与配对 ── -->
+      <DevicePairingPanel />
+
+      <!-- ── 共享目录 ── -->
+      <SharedDirsPanel />
+
+      <!-- ── 其它设备的共享目录 ── -->
+      <RemoteSharedPanel />
+
+      <!-- ── MCP 接口 ── -->
+      <McpPanel />
+
+      <!-- ── 外观 ── -->
+      <div class="rounded-lg border border-border bg-card p-6">
+        <h2 class="mb-3 text-sm font-semibold">{{ t("settings.appearance") }}</h2>
+        <div class="flex gap-2">
+          <button
+            v-for="opt in themeOptions"
+            :key="opt.value"
+            type="button"
+            class="flex-1 rounded-md border px-3 py-2 text-xs transition-colors"
+            :class="
+              mode === opt.value
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+            "
+            @click="setTheme(opt.value)"
+          >
+            {{ t(opt.labelKey) }}
+          </button>
+        </div>
+      </div>
+
+      <!-- ── 语言 ──
+           只有 i18n 启用、且配了两种以上语言时才出现。默认配置下这一块
+           完全不存在，界面和没有多语言时一样。 -->
+      <div v-if="showLanguage" class="rounded-lg border border-border bg-card p-6">
+        <h2 class="mb-1 text-sm font-semibold">{{ t("settings.language") }}</h2>
+        <div class="flex flex-wrap gap-2">
+          <button
+            v-for="l in available"
+            :key="l"
+            type="button"
+            class="flex items-center gap-1.5 rounded-md border px-3 py-2 text-xs transition-colors"
+            :class="
+              locale === l
+                ? 'border-primary bg-primary text-primary-foreground'
+                : 'border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+            "
+            @click="setLocale(l)"
+          >
+            <Languages v-if="locale === l" :size="12" :stroke-width="1.75" />
+            {{ localeNames[l] ?? l }}
+          </button>
+        </div>
+      </div>
+
+      <!-- ── 更新 ── -->
+      <div class="rounded-lg border border-border bg-card p-6">
+        <div class="mb-3 flex items-baseline justify-between">
+          <h2 class="text-sm font-semibold">{{ t("settings.update") }}</h2>
+          <span class="font-mono text-xs text-muted-foreground">v{{ props.info?.version ?? "—" }}</span>
+        </div>
+
+        <!-- 发现新版本 -->
+        <div v-if="state === 'available' && result" class="space-y-3">
+          <div class="flex items-center gap-2 text-xs">
+            <Download :size="14" class="text-primary" />
+            <span>
+              {{ t("settings.updateAvailable") }}
+              <strong class="font-mono">v{{ result.version }}</strong>
+            </span>
+          </div>
+          <pre
+            v-if="result.notes"
+            class="max-h-40 overflow-y-auto whitespace-pre-wrap rounded-md bg-muted p-3 font-sans text-xs text-muted-foreground"
+            >{{ result.notes }}</pre
+          >
+          <button
+            type="button"
+            class="flex w-full items-center justify-center gap-2 rounded-md bg-primary px-3 py-2 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+            :disabled="installing"
+            @click="installUpdate"
+          >
+            <Loader2 v-if="installing" :size="13" class="animate-spin" />
+            <Download v-else :size="13" />
+            {{
+              installing
+                ? t("settings.processing")
+                : result.autoInstall
+                  ? t("settings.downloadAndInstall")
+                  : t("settings.goToDownload")
+            }}
+          </button>
+          <p v-if="!result.autoInstall" class="text-xs text-muted-foreground">
+            {{ t("settings.downloadHint") }}
+          </p>
+        </div>
+
+        <!-- 已是最新 -->
+        <div
+          v-else-if="state === 'uptodate'"
+          class="flex items-center gap-2 text-xs text-muted-foreground"
+        >
+          <CheckCircle2 :size="14" class="text-primary" />
+          <span>{{ t("settings.upToDate") }}</span>
+        </div>
+
+        <!-- 出错（含网络不通） -->
+        <div
+          v-else-if="state === 'error'"
+          class="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs"
+        >
+          <AlertCircle :size="14" class="mt-0.5 shrink-0 text-destructive" />
+          <span class="select-text">{{ errorMsg || t("settings.checkFailed") }}</span>
+        </div>
+
+        <p v-else class="mb-3 text-xs text-muted-foreground">
+          {{
+            updateConfigured
+              ? t("settings.updateIdle")
+              : t("settings.updateNotConfigured")
+          }}
+        </p>
+
+        <button
+          type="button"
+          class="mt-3 flex w-full items-center justify-center gap-2 rounded-md border border-border px-3 py-2 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+          :disabled="checking"
+          @click="checkUpdate"
+        >
+          <Loader2 v-if="checking" :size="13" class="animate-spin" />
+          <Check v-else :size="13" />
+          {{ checking ? t("settings.checking") : t("settings.checkUpdate") }}
+        </button>
+      </div>
+    </template>
   </div>
 </template>
