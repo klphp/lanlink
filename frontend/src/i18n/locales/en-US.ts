@@ -148,6 +148,7 @@ export const enUS: Record<string, string> = {
   "err.pair.peerKeyMismatch": "The other device's fingerprint doesn't match its record; pairing stopped.",
   "err.pair.unavailable": "The pairing service isn't running, so pairing isn't available right now.",
   "err.pair.unpairFailed": "Couldn't unpair. See the log for the reason.",
+  "err.pair.permissionDenied": "Operation permission is set to Deny on this device, so this pairing request was refused.",
   "err.lanlink.deviceNotFound": "Device not found — it may be offline. Refresh and try again.",
   "err.lanlink.unavailable": "The service isn't ready yet. Try again shortly.",
   "err.clipboard.notFound": "That entry is gone — it may already have been deleted.",
