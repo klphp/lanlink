@@ -1048,6 +1048,19 @@ func main() {
 					slog.Error("托盘打开设置窗口失败", "err", err)
 				}
 			},
+			OnOpenRemoteShared: func(device string) {
+				dev, ok := deviceByName(device)
+				if !ok {
+					slog.Warn("共享目录：设备不在列表里", "device", device)
+					return
+				}
+				// 先记目标再开窗口：窗口没开时前端 mount 后自己来取；
+				// 窗口已开时前端收到事件来取（同一个值，取一个清一个）。
+				lanlinkSvc.SetRemoteSharedTarget(dev.ID)
+				if err := windowManager.Open("settings"); err != nil {
+					slog.Error("托盘打开设置窗口失败", "err", err)
+				}
+			},
 			OnViewClipboard: func() {
 				if err := windowManager.Open("clipboard"); err != nil {
 					slog.Error("托盘打开剪贴板窗口失败", "err", err)
