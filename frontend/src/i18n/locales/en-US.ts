@@ -73,6 +73,8 @@ export const enUS: Record<string, string> = {
 
   // ── Settings · Shared folders on other devices ──
   "settings.remote.title": "Shared folders on other devices",
+  "settings.remote.focusBanner": "Showing shared folders on {device}",
+  "settings.remote.focusBack": "Back to settings",
   "settings.remote.refresh": "Refresh",
   "settings.remote.refreshing": "Refreshing…",
   "settings.remote.loading": "Loading…",

@@ -10,8 +10,7 @@
  * 字节口径：Wails 绑定里 Go 的 []byte 走 JSON base64 字符串，所以读回来的
  * 是 base64、写回去的也必须是 base64（不做任何截断）。
  */
-import { computed, onMounted, onUnmounted, ref } from "vue";
-import { Events } from "@wailsio/runtime";
+import { computed, onMounted, ref } from "vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { Device } from "../../bindings/github.com/klphp/lanlink/internal/services/models.js";
 import type {
@@ -375,39 +374,14 @@ function openForDevice(id: string) {
   if (!devicesLoading.value) void loadDevices();
 }
 
-/** 取托盘指定的目标设备（后端读后清空）；取到了就切过去。 */
-async function pullSharedTarget(): Promise<boolean> {
-  try {
-    const id = await LanlinkService.RemoteSharedTarget();
-    if (typeof id === "string" && id.trim()) {
-      openForDevice(id);
-      return true;
-    }
-  } catch (e) {
-    devicesError.value = formatError(e);
-  }
-  return false;
-}
-
-let offSharedEvent: (() => void) | undefined;
+/** 取托盘指定的目标设备（后端读后清空）由 SettingsView 统一消费（同一 pending
+ *  值不能被两处各读一次）。这里只留 openForDevice 给父视图调。 */
 
 onMounted(async () => {
   await loadDevices();
-  await pullSharedTarget();
-  // 窗口已经开着时托盘再点：事件只是通知，设备 ID 以 RemoteSharedTarget() 取走的为准
-  offSharedEvent = Events.On("lanlink:remote-shared", async (ev: any) => {
-    if (await pullSharedTarget()) return;
-    const d = ev?.data;
-    const id = typeof d === "string" ? d : (d?.deviceID ?? d?.deviceId ?? d?.id ?? "");
-    if (typeof id === "string" && id.trim()) openForDevice(id);
-  });
 });
 
-onUnmounted(() => {
-  offSharedEvent?.();
-});
-
-defineExpose({ openForDevice });
+defineExpose({ openForDevice, reload: loadDevices });
 </script>
 
 <template>

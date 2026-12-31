@@ -95,6 +95,8 @@ function pickDeviceName(id: string): string {
 function enterRemote(id: string, name?: string) {
   const target = (id ?? "").trim();
   if (!target) return;
+  // 远程设置与「共享目录聚焦」互斥：进远程设置就把聚焦收掉。
+  sharedFocusId.value = "";
   remoteDeviceId.value = target;
   remoteDeviceName.value = name || pickDeviceName(target);
   remoteEnterError.value = "";
@@ -144,8 +146,48 @@ async function pullRemoteTarget(): Promise<boolean> {
 
 let offRemoteEvent: (() => void) | undefined;
 let offSharedEvent: (() => void) | undefined;
-/** 「其它设备的共享目录」面板：远程模式下托盘发来共享入口时用它切设备。 */
+
+// ── 共享聚焦模式 ──
+//
+// 托盘「共享目录 ▸ 某设备」要的是直接看到那台设备的共享目录面板，而不是被
+// 本机设置那几块挡在上面（窗口高 420，首屏只露顶部）。所以 sharedFocusId 非空
+// 时整页只渲染 RemoteSharedPanel，顶部一条横幅带「返回设置」。
+// 托盘那个 pending 值（RemoteSharedTarget，读后清空）只由本视图消费一次，
+// RemoteSharedPanel 不再自己读，免得两处抢同一个值。
+const sharedFocusId = ref("");
+const isSharedFocus = computed(() => sharedFocusId.value !== "");
+const sharedFocusName = computed(() =>
+  sharedFocusId.value ? pickDeviceName(sharedFocusId.value) : "",
+);
+/** 聚焦模式下的面板实例（与设置页里那块是同一个组件，但两者只挂一个）。 */
+const focusSharedRef = ref<InstanceType<typeof RemoteSharedPanel> | null>(null);
+/** 设置页里的那块面板实例（本机模式下由用户自己点设备用）。 */
 const remoteSharedRef = ref<InstanceType<typeof RemoteSharedPanel> | null>(null);
+
+function enterSharedFocus(id: string) {
+  const target = (id ?? "").trim();
+  if (!target) return;
+  // 远程设置模式与共享聚焦互斥：进聚焦就把远程设置收掉，返回时回本机设置。
+  remoteDeviceId.value = "";
+  remoteDeviceName.value = "";
+  sharedFocusId.value = target;
+}
+
+function exitSharedFocus() {
+  sharedFocusId.value = "";
+  void loadRemoteDevices();
+}
+
+/** 取托盘指定的共享目录目标设备（后端读后清空）；取到了返回设备 ID。 */
+async function pullSharedTarget(): Promise<string> {
+  try {
+    const v = await LanlinkService.RemoteSharedTarget();
+    if (typeof v === "string" && v.trim()) return v.trim();
+  } catch (e) {
+    remoteEnterError.value = formatError(e);
+  }
+  return "";
+}
 
 onMounted(async () => {
   // ① URL 查询参数（托盘打开窗口走这条）
@@ -160,6 +202,15 @@ onMounted(async () => {
   //    免得旧 pending 把刚点开的设备顶掉。
   if (!fromUrl) await pullRemoteTarget();
 
+  // 托盘「共享目录 ▸ 设备」：pending 值只在这里消费一次，读到就直接进聚焦模式
+  // （只渲染那块面板），不再依赖面板自己订阅事件。URL 已经指定设备时同样跳过。
+  const sharedId = fromUrl ? "" : await pullSharedTarget();
+  if (sharedId) {
+    enterSharedFocus(sharedId);
+    await nextTick();
+    focusSharedRef.value?.openForDevice(sharedId);
+  }
+
   // 窗口已经开着时托盘换设备：事件只是「有变化」的通知，设备 ID 以
   // RemoteSettingsTarget() 取走的为准（读后清空），取不到再用事件带的 data。
   offRemoteEvent = Events.On("lanlink:remote-settings", async (ev: any) => {
@@ -170,27 +221,20 @@ onMounted(async () => {
     if (typeof id === "string" && id.trim()) enterRemote(id);
   });
 
-  // 托盘「共享目录 ▸ 设备」：远程模式下面板被隐藏/卸载，由这里先退出远程模式
-  // 再把那块面板拉出来；本机模式下面板自己订阅同一事件，这里不重复处理。
+  // 托盘「共享目录 ▸ 设备」：无论当前是本机设置、远程设置还是已在聚焦模式，
+  // 都切到聚焦模式并让面板选中那台设备（远程设置随之退出，两者互斥）。
   offSharedEvent = Events.On("lanlink:remote-shared", async (ev: any) => {
-    if (!isRemote.value) return;
-    let id = "";
-    try {
-      const v = await LanlinkService.RemoteSharedTarget();
-      if (typeof v === "string") id = v.trim();
-    } catch (e) {
-      remoteEnterError.value = formatError(e);
-    }
+    let id = await pullSharedTarget();
     if (!id) {
       const d = ev?.data;
-      id =
+      const raw =
         typeof d === "string" ? d : (d?.deviceID ?? d?.deviceId ?? d?.id ?? "");
-      id = typeof id === "string" ? id.trim() : "";
+      id = typeof raw === "string" ? raw.trim() : "";
     }
     if (!id) return;
-    exitRemote();
+    enterSharedFocus(id);
     await nextTick();
-    remoteSharedRef.value?.openForDevice(id);
+    (focusSharedRef.value ?? remoteSharedRef.value)?.openForDevice(id);
   });
 });
 
@@ -283,33 +327,62 @@ async function installUpdate() {
 
 <template>
   <div class="w-full space-y-4 p-6">
-    <!-- ── 远程模式横幅 ── -->
-    <div
-      v-if="isRemote"
-      class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3"
-    >
-      <div class="flex min-w-0 flex-1 items-center gap-2 text-sm">
-        <span class="shrink-0 text-blue-600 dark:text-blue-400">●</span>
-        <span class="min-w-0 truncate">
-          {{
-            t("settings.remoteSettings.banner").replace(
-              "{device}",
-              remoteDeviceName || remoteDeviceId,
-            )
-          }}
-        </span>
-      </div>
-      <button
-        type="button"
-        class="shrink-0 whitespace-nowrap rounded-md border border-border bg-card px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-        @click="exitRemote"
+    <!-- ── 共享聚焦模式：托盘「共享目录 ▸ 某设备」直接看到那台设备的面板 ── -->
+    <template v-if="isSharedFocus">
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3"
       >
-        {{ t("settings.remoteSettings.backLocal") }}
-      </button>
-    </div>
+        <div class="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          <span class="shrink-0 text-blue-600 dark:text-blue-400">●</span>
+          <span class="min-w-0 truncate">
+            {{
+              t("settings.remote.focusBanner").replace(
+                "{device}",
+                sharedFocusName || sharedFocusId,
+              )
+            }}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="shrink-0 whitespace-nowrap rounded-md border border-border bg-card px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          @click="exitSharedFocus"
+        >
+          {{ t("settings.remote.focusBack") }}
+        </button>
+      </div>
+      <RemoteSharedPanel ref="focusSharedRef" />
+    </template>
 
-    <!-- ── 远程模式：只有白名单里的五项 ── -->
-    <RemoteSettingsPanel v-if="isRemote" :device-id="remoteDeviceId" />
+    <!-- ── 远程模式 ── -->
+    <template v-else-if="isRemote">
+      <!-- ── 远程模式横幅 ── -->
+      <div
+        class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-500/40 bg-blue-500/10 px-4 py-3"
+      >
+        <div class="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          <span class="shrink-0 text-blue-600 dark:text-blue-400">●</span>
+          <span class="min-w-0 truncate">
+            {{
+              t("settings.remoteSettings.banner").replace(
+                "{device}",
+                remoteDeviceName || remoteDeviceId,
+              )
+            }}
+          </span>
+        </div>
+        <button
+          type="button"
+          class="shrink-0 whitespace-nowrap rounded-md border border-border bg-card px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          @click="exitRemote"
+        >
+          {{ t("settings.remoteSettings.backLocal") }}
+        </button>
+      </div>
+
+      <!-- ── 远程模式：只有白名单里的五项 ── -->
+      <RemoteSettingsPanel :device-id="remoteDeviceId" />
+    </template>
 
     <!-- ── 本机设置 ── -->
     <template v-else>

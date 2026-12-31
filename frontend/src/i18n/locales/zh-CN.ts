@@ -84,6 +84,8 @@ export const zhCN: Record<string, string> = {
 
   // ── 设置 · 其它设备的共享目录 ──
   "settings.remote.title": "其它设备的共享目录",
+  "settings.remote.focusBanner": "正在查看 {device} 的共享目录",
+  "settings.remote.focusBack": "返回设置",
   "settings.remote.refresh": "刷新",
   "settings.remote.refreshing": "刷新中…",
   "settings.remote.loading": "加载中…",
