@@ -867,9 +867,22 @@ func main() {
 				// 日志就无法区分「托盘回调没走」和「选完文件没发出去」。
 				slog.Info("发送文件：开始选择文件", "device", dev.Name)
 				// 托盘 accessory 形态下没有当前窗口时，OpenFile 对话框不会前置，
-				// 用户看到的就是「点了没反应」。先开设置窗口拿到前台再弹。
-				if application.Get() != nil && application.Get().Window.Current() == nil {
-					windowManager.Open("settings")
+				// 用户看到的就是「点了没反应」。宿主窗口走多路兜底（当前活动窗口 →
+				// 任一已存在窗口 → 打开设置窗口后短轮询等它出现）：Open 只是把窗口
+				// 排给主队列，不等它真的出现，所以不能在同一调用栈立刻读 Current()。
+				host, herr := resolveHostWindow(hostWindowDeps{
+					current: func() application.Window { return app.Window.Current() },
+					all:     func() []application.Window { return app.Window.GetAll() },
+					open:    func() error { return windowManager.Open("settings") },
+					sleep:   time.Sleep,
+				})
+				if herr != nil {
+					slog.Warn("发送文件：打开设置窗口失败（对话框可能不前置）", "device", dev.Name, "err", herr)
+				}
+				if host == nil {
+					slog.Warn("发送文件：无宿主窗口，对话框可能不前置", "device", dev.Name)
+				} else {
+					slog.Info("发送文件：对话框宿主窗口", "device", dev.Name, "window", host.Name())
 				}
 				// 走绑定方法 PickSendFiles：托盘 accessory 形态下必须 AttachToWindow
 				// 才会弹框（与选择共享目录同一个坑）。
@@ -879,7 +892,13 @@ func main() {
 					return
 				}
 				if len(paths) == 0 {
-					slog.Info("发送文件：没有选中文件（取消或对话框未弹出）", "device", dev.Name)
+					if host == nil {
+						// 没有宿主窗口时「没选中」多半是对话框压根没弹出来，和用户主动
+						// 取消不是一回事，分开记。
+						slog.Info("发送文件：没有选中文件（无宿主窗口，对话框可能未弹出）", "device", dev.Name)
+					} else {
+						slog.Info("发送文件：没有选中文件（用户取消选择）", "device", dev.Name)
+					}
 					return
 				}
 				slog.Info("发送文件：已选文件", "device", dev.Name, "count", len(paths))
@@ -1416,4 +1435,65 @@ func openInFileManager(dir string) error {
 	}
 	go func() { _ = cmd.Wait() }()
 	return nil
+}
+
+// hostWindowDeps 是 resolveHostWindow 的外部依赖，做成函数字段便于单测注入。
+// 真跑时接的是 application.Get().Window 的 Current/GetAll 与 windowManager.Open。
+type hostWindowDeps struct {
+	current func() application.Window
+	all     func() []application.Window
+	open    func() error
+	sleep   func(time.Duration)
+}
+
+// 宿主窗口短轮询：windowManager.Open 只把新窗口排给主队列（macOS 上要等
+// 主线程派发才真正建出来），Open 返回时立刻读 Current() 多半还是 nil。
+const (
+	hostWindowPollAttempts = 10
+	hostWindowPollInterval = 50 * time.Millisecond
+)
+
+// resolveHostWindow 取「发送文件」对话框的宿主窗口（对话框挂到窗口上才会前置）。
+//
+// 三路兜底，任一路拿到就返回：
+//  1. 当前活动窗口（app.Window.Current）；
+//  2. 任一已存在窗口（app.Window.GetAll）——托盘常驻时可能没有活动窗口，
+//     但设置/剪贴板窗口开着，随便挂一个都比不挂强；
+//  3. 都没有就打开设置窗口，再短轮询等它真出现（200ms 一轮的 10 次以内）。
+//
+// 三路都拿不到时返回 (nil, openErr)，调用方仍照原路径弹对话框（不退化），
+// 只记一行「无宿主窗口，对话框可能不前置」的 warn。
+func resolveHostWindow(d hostWindowDeps) (application.Window, error) {
+	if d.current != nil {
+		if w := d.current(); w != nil {
+			return w, nil
+		}
+	}
+	if d.all != nil {
+		for _, w := range d.all() {
+			if w != nil {
+				return w, nil
+			}
+		}
+	}
+	var openErr error
+	if d.open != nil {
+		if err := d.open(); err != nil {
+			openErr = err
+		}
+	}
+	sleep := d.sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	for i := 0; i < hostWindowPollAttempts; i++ {
+		sleep(hostWindowPollInterval)
+		if d.current == nil {
+			break
+		}
+		if w := d.current(); w != nil {
+			return w, nil
+		}
+	}
+	return nil, openErr
 }
