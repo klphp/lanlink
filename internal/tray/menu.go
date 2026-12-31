@@ -46,6 +46,43 @@ type Display struct {
 	Label string
 }
 
+// RemoteSharedEntry 对方设备开放的一个共享目录（托盘「共享目录」三级菜单里的一项）。
+//
+// Access 取 internal/shared 的权限档位原值（ro / rw / modify）；菜单里括注成
+// 「只读 / 读写 / 全部」，与界面词条同口径。
+type RemoteSharedEntry struct {
+	Path   string
+	Access string
+}
+
+// labelRemoteSharedEmpty 设备在线但没有共享任何目录时，子菜单里那一项不可点的占位。
+const labelRemoteSharedEmpty = "（未共享目录）"
+
+// labelRemoteSharedPending 在线设备还没把目录列表拉回来时，子菜单里那一项不可点的占位。
+const labelRemoteSharedPending = "（正在读取…）"
+
+// remoteSharedAccessLabel 权限档位的中文括注（同界面 settings.shared.access.*）。
+func remoteSharedAccessLabel(access string) string {
+	switch access {
+	case "ro":
+		return "只读"
+	case "rw":
+		return "读写"
+	case "modify":
+		return "全部"
+	default:
+		return access
+	}
+}
+
+// remoteSharedDirLabel 目录项标签：目录路径 + 权限档位括注（如「D:\Files（读写）」）。
+func remoteSharedDirLabel(e RemoteSharedEntry) string {
+	if a := remoteSharedAccessLabel(e.Access); a != "" {
+		return e.Path + "（" + a + "）"
+	}
+	return e.Path
+}
+
 // 键鼠控制的四种模式（菜单文案，单选一组：键盘控制 / 鼠标控制 / 键鼠控制 / 关闭）。
 const (
 	ControlModeKeyboard = "键盘控制"
@@ -71,6 +108,9 @@ type Model struct {
 	OnlineCount int
 	// Devices 已配对设备；为空时三个设备子菜单置灰。
 	Devices []Device
+	// RemoteShared 设备 ID → 该设备开放出来的共享目录列表（托盘「共享目录」
+	// 三级菜单的第三层数据，由调用方异步拉好后填进来；未拉到的设备不在表里）。
+	RemoteShared map[string][]RemoteSharedEntry
 	// SharedDirs 本机共享目录；为空时「我的共享目录」置灰。
 	SharedDirs []string
 	// ScreenshotDir 截图保存目录（绝对路径）；为空时「打开截图保存目录」置灰。
@@ -88,9 +128,10 @@ type Model struct {
 	// 查不到，点击就成了「没反应、像离线」。
 	// OnRemoteSettings 选中「远程设置」子菜单里的某台设备时触发（传设备 ID）。
 	OnRemoteSettings func(device string)
-	// OnOpenRemoteShared 选中对方组「共享目录」里的某台设备时触发（传设备 ID）。
-	OnOpenRemoteShared func(device string)
-	OnOpenSharedDir    func(dir string)
+	// OnOpenRemoteShared 选中对方组「共享目录」三级菜单里的某个目录项时触发
+	// （传设备 ID 与目录路径）；设备项本身只是展开子菜单，不带动作。
+	OnOpenRemoteSharedDir func(device, dir string)
+	OnOpenSharedDir       func(dir string)
 	// OnControlDevice 选中某台设备 + 某种模式时触发（传设备 ID，模式取 ControlMode* 之一）。
 	OnControlDevice func(device string, mode string)
 	OnCaptureScreen func(device string)
@@ -178,7 +219,7 @@ func BuildMenu(m Model) []Item {
 			Label:      LabelRemoteSharedDirs,
 			Enabled:    hasDevices,
 			HasSubmenu: true,
-			Children:   remoteSharedItems(m.Devices, m.OnOpenRemoteShared),
+			Children:   remoteSharedItems(m.Devices, m.RemoteShared, m.OnOpenRemoteSharedDir),
 		},
 		{
 			Label:      LabelRemoteSettings,
@@ -318,21 +359,44 @@ func captureItems(devices []Device, cbDevice func(string), cbDisplay func(string
 	return out
 }
 
-// remoteSharedItems 生成对方组「共享目录」子菜单：先列主机列表（每台已配对设备
-// 一项），离线设备也列出但置灰（deviceLabel 已括注「（离线）」），点在线设备触发
-// cb(id)；点完由调用方去打开那台设备的共享目录面板。写法同 remoteSettingsItems。
-func remoteSharedItems(devices []Device, cb func(string)) []Item {
+// remoteSharedItems 生成对方组「共享目录」的三级子菜单。
+//
+// 三级：共享目录 ▸ 设备（每台已配对设备一项）▸ 该设备的共享目录列表。
+//   - 在线设备：HasSubmenu=true，Children 是这台设备的共享目录（标签为目录路径 +
+//     权限括注，点一项回调 cb(设备ID, 目录路径)）；
+//   - 设备的目录列表为空（拉到了但没共享任何目录）：子菜单里一项不可点的
+//     「（未共享目录）」；还没拉到（RemoteShared 里没有这台）时一项不可点的
+//     「（正在读取…）」，不当成「没有共享目录」；
+//   - 离线设备：置灰、不给子菜单（deviceLabel 已括注「（离线）」）；
+//   - 0 台设备：返回 nil，外层「共享目录」整项由 BuildMenu 置灰。
+func remoteSharedItems(devices []Device, cache map[string][]RemoteSharedEntry, cb func(device, dir string)) []Item {
 	if len(devices) == 0 {
 		return nil
 	}
 	out := make([]Item, 0, len(devices))
 	for _, d := range devices {
 		id := d.ID
-		item := Item{Label: deviceLabel(d), Enabled: d.Online}
-		if cb != nil && d.Online {
-			item.Action = func() { cb(id) }
+		if !d.Online {
+			out = append(out, Item{Label: deviceLabel(d), Enabled: false})
+			continue
 		}
-		out = append(out, item)
+		ents, known := cache[id]
+		sub := make([]Item, 0, len(ents))
+		if !known {
+			sub = append(sub, Item{Label: labelRemoteSharedPending, Enabled: false})
+		} else if len(ents) == 0 {
+			sub = append(sub, Item{Label: labelRemoteSharedEmpty, Enabled: false})
+		} else {
+			for _, e := range ents {
+				ent := e
+				it := Item{Label: remoteSharedDirLabel(ent), Enabled: true}
+				if cb != nil {
+					it.Action = func() { cb(id, ent.Path) }
+				}
+				sub = append(sub, it)
+			}
+		}
+		out = append(out, Item{Label: deviceLabel(d), Enabled: true, HasSubmenu: true, Children: sub})
 	}
 	return out
 }
