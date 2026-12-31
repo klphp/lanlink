@@ -3,7 +3,6 @@ package shared
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/klphp/lanlink/internal/chanio"
 	"github.com/klphp/lanlink/internal/pair"
 )
 
@@ -30,10 +30,10 @@ const (
 	OpSetAccess = "share.setAccess"
 )
 
-// 单块大小：通道单行上限 64KB，base64 后约 43KB，留足信封余量。
+// 单块大小：通道单行上限是 pair.maxLineBytes（32MB），每块 32KB，base64 后约 43KB。
 const (
-	defaultChunk = 32 * 1024
-	maxChunk     = 32 * 1024
+	defaultChunk = chanio.ChunkSize
+	maxChunk     = chanio.ChunkSize
 	// maxUploadBytes 单次共享写入的上限，防止误传巨型文件把磁盘写满。
 	maxUploadBytes = 256 << 20
 )
@@ -496,7 +496,7 @@ func (s *Service) handleRead(_ context.Context, body json.RawMessage) (any, erro
 		}
 		return readChunkReply{
 			Offset: p.Offset, Size: size, EOF: eof,
-			Data: base64.StdEncoding.EncodeToString(buf),
+			Data: chanio.EncodeChunk(buf),
 		}, nil
 	default:
 		return nil, fmt.Errorf("%w：未知 phase %q", ErrBadRequest, p.Phase)
@@ -587,7 +587,7 @@ func (s *Service) writeChunk(p payload) (any, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w：写入会话 %s 不存在（可能已超时取消）", ErrBadRequest, p.ID)
 	}
-	raw, err := base64.StdEncoding.DecodeString(p.Data)
+	raw, err := chanio.DecodeChunk(p.Data)
 	if err != nil {
 		return nil, fmt.Errorf("%w：data 不是合法 base64", ErrBadRequest)
 	}
@@ -762,7 +762,7 @@ func (c *Client) ReadFile(ctx context.Context, peer pair.Peer, root, rel string)
 		if err := c.call(ctx, peer, OpRead, payload{Phase: PhaseChunk, Root: root, Path: rel, Offset: off, Limit: maxChunk}, &r); err != nil {
 			return nil, err
 		}
-		chunk, err := base64.StdEncoding.DecodeString(r.Data)
+		chunk, err := chanio.DecodeChunk(r.Data)
 		if err != nil {
 			return nil, fmt.Errorf("响应里的 data 不是合法 base64：%w", err)
 		}
@@ -788,7 +788,7 @@ func (c *Client) WriteFile(ctx context.Context, peer pair.Peer, root, rel, id st
 			end = len(data)
 		}
 		if err := c.call(ctx, peer, OpWrite, payload{
-			Phase: PhaseChunk, ID: id, Data: base64.StdEncoding.EncodeToString(data[off:end]),
+			Phase: PhaseChunk, ID: id, Data: chanio.EncodeChunk(data[off:end]),
 		}, nil); err != nil {
 			_ = c.call(ctx, peer, OpWrite, payload{Phase: PhaseAbort, ID: id}, nil)
 			return out, err
