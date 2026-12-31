@@ -71,6 +71,13 @@ export function AttachInput(c: input$0.Client | null): $CancellablePromise<void>
 }
 
 /**
+ * AttachLiveness 挂上主动存活探测（已配对设备直连 identify 通过、且未过 TTL）。
+ */
+export function AttachLiveness(fn: any): $CancellablePromise<void> {
+    return $Call.ByID(1338457492, fn);
+}
+
+/**
  * AttachMCP 挂上 MCP 回环入口的启停实现。main 构造后调用。
  * 挂上时不自动启动 —— 由 main 按初始状态调用 SetMcpEnabled 决定。
  */
