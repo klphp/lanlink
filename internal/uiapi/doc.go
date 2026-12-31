@@ -25,7 +25,7 @@
 //     绝不返回空列表当成功。
 //   - Windows 上没有等价的系统级授权闸门，Permission() 恒为 true；被 UIPI
 //     挡住的高权限窗口只能读到空/被拒的结果（调用方按 windows 列表为空看）。
-//   - 跨机调用通道单行 64KB 上限：ui.tree 的文本按 maxNodes 截断后再发，
+//   - 跨机调用通道单行 32MB 上限（internal/pair 的 MaxLineBytes）：ui.tree 的文本按 maxNodes 截断后再发，
 //     节点数超过 1000 只取前 1000（返回 truncated=true 与整棵树的 total）。
 //   - 只读：本包不提供点击/输入（写操作留给后续 exec/键鼠工具）。
 package uiapi

@@ -15,14 +15,13 @@
 //     结束（成功 / 失败 / abort）后 OnCaptureState(false) 恢复；
 //   - 图片落在发起方（本机）的 screenshotDir，文件名 Screen-YYYYMMDD-HHMMSS.<ext>，
 //     原子写（同目录临时文件 → fsync → rename），同名加序号；被截方不保留截图；
-//   - 通道一行上限是 internal/pair 的 64KB，所以分块传：每块 32KB 原始字节，
-//     base64 后约 43.7KB，仍远低于上限。
+//   - 通道一行上限是 internal/pair 的 maxLineBytes（32MB），但图片仍分块传：
+//     每块 32KB 原始字节，base64 后约 43.7KB。
 package remote
 
 import (
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -36,6 +35,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/klphp/lanlink/internal/chanio"
 	"github.com/klphp/lanlink/internal/pair"
 	"github.com/klphp/lanlink/internal/screenshot"
 	"github.com/klphp/lanlink/internal/settings"
@@ -47,8 +47,14 @@ const (
 	OpCapture  = "screen.capture"
 )
 
-// chunkSize 每块原始字节数：base64 后 43692 字节，加上 JSON 字段名仍低于
-// internal/pair 的 maxLineBytes（64KB）。
+// chunkSize 每块原始字节数：固定 32KB（base64 后约 43.7KB），不跟随
+// chanio.ChunkSize。截屏是单张图，块大小对总耗时只差毫秒级（8 次 vs 40 次
+// 往返），但分块偏移由服务端按 p.Seq * chunkSize 算，而旧客户端按 begin.Chunk
+// 取 step 并有 `if step > chunkSize(旧 32KB) { step = chunkSize }` 的钳制——服务端
+// 一旦改成 256KB，旧客户端 + 新服务端就会算出不一致的偏移，最后在
+// len(data) != end.Size 处失败。故此处冻结 32KB，不随 chanio.ChunkSize 变；
+// 文件传输 / 共享目录 / mcp 的 256KB 不受影响（那三处按 offset/seq 递增）。
+// 通道单行上限仍是 internal/pair 的 maxLineBytes（32MB）。
 const chunkSize = 32 * 1024
 
 // phase 取值（沿用 file.send 的 phase 写法）。
@@ -157,7 +163,7 @@ type Server struct {
 
 	mu       sync.Mutex
 	active   bool
-	sessions map[string]*session
+	sessions *chanio.Sessions[*session]
 }
 
 // NewServer 构造被截方。
@@ -186,7 +192,7 @@ func NewServer(opts ServerOptions) *Server {
 		log:      log,
 		now:      now,
 		idGen:    newID,
-		sessions: map[string]*session{},
+		sessions: chanio.NewSessions[*session](),
 	}
 }
 
@@ -281,7 +287,7 @@ func (s *Server) begin(p payload) (any, error) {
 	// 回调在锁内按变化顺序调用（不得再回调 Server）；只切一次图标。
 	s.mu.Lock()
 	s.purgeLocked()
-	s.sessions[id] = sess
+	s.sessions.Put(id, sess)
 	s.syncActiveLocked()
 	s.mu.Unlock()
 
@@ -298,7 +304,7 @@ func (s *Server) begin(p payload) (any, error) {
 
 func (s *Server) chunk(p payload) (any, error) {
 	s.mu.Lock()
-	sess, ok := s.sessions[p.CaptureID]
+	sess, ok := s.sessions.Get(p.CaptureID)
 	s.mu.Unlock()
 	if !ok {
 		return nil, fmt.Errorf("%w：%s", ErrNoSession, p.CaptureID)
@@ -314,15 +320,14 @@ func (s *Server) chunk(p payload) (any, error) {
 	return chunkResp{
 		Seq:   p.Seq,
 		Total: len(sess.data),
-		Data:  base64.StdEncoding.EncodeToString(sess.data[start:end]),
+		Data:  chanio.EncodeChunk(sess.data[start:end]),
 	}, nil
 }
 
 func (s *Server) end(p payload) (any, error) {
 	s.mu.Lock()
-	sess, ok := s.sessions[p.CaptureID]
+	sess, ok := s.sessions.Delete(p.CaptureID)
 	if ok {
-		delete(s.sessions, p.CaptureID)
 		s.syncActiveLocked()
 	}
 	s.mu.Unlock()
@@ -340,9 +345,8 @@ func (s *Server) end(p payload) (any, error) {
 
 func (s *Server) abort(p payload) (any, error) {
 	s.mu.Lock()
-	_, ok := s.sessions[p.CaptureID]
+	_, ok := s.sessions.Delete(p.CaptureID)
 	if ok {
-		delete(s.sessions, p.CaptureID)
 		s.syncActiveLocked()
 	}
 	s.mu.Unlock()
@@ -351,18 +355,15 @@ func (s *Server) abort(p payload) (any, error) {
 
 // purgeLocked 丢掉超时会话。调用方持锁。
 func (s *Server) purgeLocked() {
-	cut := s.now().Add(-sessionTTL)
-	for id, sess := range s.sessions {
-		if sess.created.Before(cut) {
-			delete(s.sessions, id)
-		}
-	}
+	// SweepIDs 按 created 判过期；删掉后不再回调（会话被删本身不改变 active
+	// 之外的状态——若原先非空且全过期，下面的 syncActiveLocked 仍按 Len 合并）。
+	s.sessions.SweepIDs(s.now(), sessionTTL, func(sess *session) time.Time { return sess.created })
 }
 
 // syncActiveLocked 按「是否还有会话」同步一次被截屏状态，状态变了才回调。
 // 调用方持锁；回调在锁内调用以保证 true/false 的先后顺序。
 func (s *Server) syncActiveLocked() {
-	want := len(s.sessions) > 0
+	want := s.sessions.Len() > 0
 	if want == s.active {
 		return
 	}
@@ -455,7 +456,7 @@ func (c *Client) Capture(ctx context.Context, peer pair.Peer, displayID string) 
 			abort()
 			return "", err
 		}
-		raw, derr := base64.StdEncoding.DecodeString(cr.Data)
+		raw, derr := chanio.DecodeChunk(cr.Data)
 		if derr != nil {
 			abort()
 			return "", fmt.Errorf("%w：分块数据不是合法 base64：%v", ErrBadPayload, derr)

@@ -2,25 +2,21 @@ package transfer
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
 
+	"github.com/klphp/lanlink/internal/chanio"
 	"github.com/klphp/lanlink/internal/pair"
 )
 
-// Pusher 发一条通道请求的最小接口；默认实现走 pair.Call，测试可注入假实现。
-// 与 internal/clipboard 的 Pusher 同一套形状。
-type Pusher interface {
-	Call(ctx context.Context, peer pair.Peer, req pair.Request) (pair.Response, error)
-}
+// Pusher 统一用 chanio.Pusher（同形状，收敛为一份）。
+type Pusher = chanio.Pusher
 
 // pairPusher 默认实现：用本机身份经 TLS 通道调 pair.Call。
 type pairPusher struct {
@@ -178,30 +174,29 @@ func (s *Sender) send(ctx context.Context, id string, peer pair.Peer, src string
 	}
 
 	// 2) chunk：按块发内容；任何一块失败都发 abort 并记失败原因。
-	buf := make([]byte, s.chunk)
 	var sent int64
-	for seq := 0; sent < size; seq++ {
-		n, rerr := io.ReadFull(f, buf)
-		if rerr != nil && !errors.Is(rerr, io.ErrUnexpectedEOF) && !errors.Is(rerr, io.EOF) {
-			s.abort(ctx, peer, id)
-			err := fmt.Errorf("读本地文件失败：%w", rerr)
-			s.fail(id, err)
-			return id, err
-		}
-		if n == 0 {
-			break
-		}
-		_, err := s.call(ctx, peer, payload{
+	var callErr error
+	_, cerr := chanio.Send(f, s.chunk, func(seq int, data []byte) error {
+		if _, err := s.call(ctx, peer, payload{
 			Phase: PhaseChunk, ID: id, Seq: seq,
-			Data: base64.StdEncoding.EncodeToString(buf[:n]),
-		})
-		if err != nil {
-			s.abort(ctx, peer, id)
-			s.fail(id, err)
-			return id, err
+			Data: chanio.EncodeChunk(data),
+		}); err != nil {
+			callErr = err
+			return err
 		}
-		sent += int64(n)
+		sent += int64(len(data))
 		s.progress(id, sent)
+		return nil
+	}, func() { s.abort(ctx, peer, id) })
+	if cerr != nil {
+		// 任何一块失败都发过 abort（Send 的 abort 回调），这里记失败原因。
+		err := cerr
+		if callErr == nil {
+			// 不是 s.call 失败 → 读本地文件失败。
+			err = fmt.Errorf("读本地文件失败：%w", cerr)
+		}
+		s.fail(id, err)
+		return id, err
 	}
 
 	// 3) finish：接收方 fsync + rename 后回最终落盘名（同名时会改名）。

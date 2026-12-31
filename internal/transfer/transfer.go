@@ -27,6 +27,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/klphp/lanlink/internal/chanio"
 )
 
 // OpSend 这条通道上的操作名（internal/pair 的 handler 机制注册）。
@@ -47,9 +49,9 @@ const (
 	StatusFailed     = "failed"
 )
 
-// ChunkSize 每块原始字节数。通道单条请求上限 64KB（pair 的 maxLineBytes），
-// base64 膨胀 4/3 后再加 JSON 外壳仍要留余量，取 32KB。
-const ChunkSize = 32 * 1024
+// ChunkSize 每块原始字节数（= chanio.ChunkSize）。通道单条请求上限见
+// internal/pair 的 MaxLineBytes（32MB），256KB 块 base64 后约 350KB 仍远低于上限。
+const ChunkSize = chanio.ChunkSize
 
 // maxFileBytes 单个文件上限，超出直接拒收（防止被灌满磁盘）。
 const maxFileBytes = 4 << 30 // 4 GiB

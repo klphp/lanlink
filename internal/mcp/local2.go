@@ -4,7 +4,7 @@ package mcp
 //
 // 与第一批一致：只收结构化参数，不经 shell 拼接；返回结构体带 host + UTC 时间戳。
 // 远程（跨机）路径的 fs.get 响应单次最多带 MaxRemoteRaw 原始字节（base64 后约 44KB，
-// 低于 internal/pair 的 64KB 单行上限），调用方按 offset 续读；fs.put 的远程路径用
+// 低于 internal/pair 的 32MB 单行上限），调用方按 offset 续读；fs.put 的远程路径用
 // phase 分块传输（见 service2.go）。job 表只在本进程内存里，重启即丢。
 
 import (
@@ -38,13 +38,13 @@ const (
 	// MaxGetLimit fs.get 单次允许的最大字节数。
 	MaxGetLimit = 1 << 20
 	// MaxRemoteRaw 跨机单次请求 / 响应里能带的原始字节数（base64 后约 44KB，
-	// 加上 JSON 字段仍低于 internal/pair 的单行 64KB 上限）。
+	// 加上 JSON 字段仍远低于 internal/pair 的单行 32MB 上限）。
 	MaxRemoteRaw = 32 * 1024
 	// MaxPutBytes fs.put 单次允许的最大内容字节数。
 	MaxPutBytes = 8 << 20
 	// DefaultJobLogLimit job.log 未给 limit 时的默认字节数。
 	DefaultJobLogLimit = 32 * 1024
-	// MaxJobLogLimit job.log 单次允许的最大字节数（跨机响应同样受 64KB 行上限约束）。
+	// MaxJobLogLimit job.log 单次允许的最大字节数（历史取 32KB，远低于通道 32MB 行上限）。
 	MaxJobLogLimit = 32 * 1024
 	// MaxJobOutputBytes 每个 job 最多保留多少输出字节，超出截断并标 truncated。
 	MaxJobOutputBytes = 1 << 20
