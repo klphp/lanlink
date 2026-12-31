@@ -935,58 +935,18 @@ func main() {
 			ControlError:     ctrlErr,
 			ClipboardEnabled: true,
 			OnSendFiles: func(device string) {
-				dev, ok := deviceByID(device)
-				if !ok {
-					slog.Warn("发送文件：设备不在列表里", "device", device)
-					return
-				}
-				// 入口留痕：Windows 上曾出现「点了没反应，日志一行没有」——没有入口
-				// 日志就无法区分「托盘回调没走」和「选完文件没发出去」。
-				slog.Info("发送文件：开始选择文件", "device", dev.Name)
-				// 托盘 accessory 形态下没有当前窗口时，OpenFile 对话框不会前置，
-				// 用户看到的就是「点了没反应」。宿主窗口走多路兜底（当前活动窗口 →
-				// 任一已存在窗口 → 打开设置窗口后短轮询等它出现）：Open 只是把窗口
-				// 排给主队列，不等它真的出现，所以不能在同一调用栈立刻读 Current()。
-				host, herr := resolveHostWindow(hostWindowDeps{
+				// 托盘回调跑在主线程：这里立刻返回，整段流程放 goroutine 里。
+				// 以前在这一层用 time.Sleep 轮询等窗口出现，把主线程堵死、窗口
+				// 根本建不出来（日志 550ms 后「无宿主窗口」），还顺手开了本机设置
+				// 窗口——用户看到的是「点发送文件弹设置页、没有文件框」。
+				startSendFiles(device, sendFilesDeps{
+					device:  deviceByID,
 					current: func() application.Window { return app.Window.Current() },
 					all:     func() []application.Window { return app.Window.GetAll() },
-					open:    func() error { return windowManager.Open("settings") },
-					sleep:   time.Sleep,
+					setHost: services.SetSendFilesHost,
+					pick:    lanlinkSvc.PickSendFiles,
+					send:    lanlinkSvc.SendFile,
 				})
-				if herr != nil {
-					slog.Warn("发送文件：打开设置窗口失败（对话框可能不前置）", "device", dev.Name, "err", herr)
-				}
-				if host == nil {
-					slog.Warn("发送文件：无宿主窗口，对话框可能不前置", "device", dev.Name)
-				} else {
-					slog.Info("发送文件：对话框宿主窗口", "device", dev.Name, "window", host.Name())
-				}
-				// 宿主窗口经带外通道交给 PickSendFiles（绑定方法签名不能带 Go
-				// 参数），对话框才会 AttachToWindow 前置；之前这里只打了日志、
-				// 没传下去，等于白取。
-				services.SetSendFilesHost(host)
-				paths, derr := lanlinkSvc.PickSendFiles()
-				services.SetSendFilesHost(nil)
-				if derr != nil {
-					slog.Warn("发送文件：打开文件选择器失败", "device", device, "err", derr)
-					return
-				}
-				if len(paths) == 0 {
-					if host == nil {
-						// 没有宿主窗口时「没选中」多半是对话框压根没弹出来，和用户主动
-						// 取消不是一回事，分开记。
-						slog.Info("发送文件：没有选中文件（无宿主窗口，对话框可能未弹出）", "device", dev.Name)
-					} else {
-						slog.Info("发送文件：没有选中文件（用户取消选择）", "device", dev.Name)
-					}
-					return
-				}
-				slog.Info("发送文件：已选文件", "device", dev.Name, "count", len(paths))
-				for _, p := range paths {
-					if _, serr := lanlinkSvc.SendFile(dev.ID, []string{p}); serr != nil {
-						slog.Warn("发送文件失败", "device", dev.Name, "path", p, "err", serr)
-					}
-				}
 			},
 			OnOpenScreenshotDir: func(dir string) {
 				if err := openInFileManager(dir); err != nil {
@@ -1580,58 +1540,105 @@ func openInFileManager(dir string) error {
 type hostWindowDeps struct {
 	current func() application.Window
 	all     func() []application.Window
-	open    func() error
-	sleep   func(time.Duration)
 }
-
-// 宿主窗口短轮询：windowManager.Open 只把新窗口排给主队列（macOS 上要等
-// 主线程派发才真正建出来），Open 返回时立刻读 Current() 多半还是 nil。
-const (
-	hostWindowPollAttempts = 10
-	hostWindowPollInterval = 50 * time.Millisecond
-)
 
 // resolveHostWindow 取「发送文件」对话框的宿主窗口（对话框挂到窗口上才会前置）。
 //
-// 三路兜底，任一路拿到就返回：
-//  1. 当前活动窗口（app.Window.Current）；
-//  2. 任一已存在窗口（app.Window.GetAll）——托盘常驻时可能没有活动窗口，
-//     但设置/剪贴板窗口开着，随便挂一个都比不挂强；
-//  3. 都没有就打开设置窗口，再短轮询等它真出现（200ms 一轮的 10 次以内）。
+// 两路：当前活动窗口 → 任一已存在窗口。都没有就返回 (nil, false)，调用方
+// 直接以无宿主方式弹对话框并记一行日志。
 //
-// 三路都拿不到时返回 (nil, openErr)，调用方仍照原路径弹对话框（不退化），
-// 只记一行「无宿主窗口，对话框可能不前置」的 warn。
-func resolveHostWindow(d hostWindowDeps) (application.Window, error) {
+// 这里**不再**为找宿主窗口去打开设置窗口、也不再同步 sleep 轮询：那段代码跑在
+// 托盘回调（主线程）上，轮询会把主线程堵死、窗口建不出来，而且顺带弹出本机
+// 设置页——用户看到的是「点发送文件弹设置窗口、没有文件框」。
+func resolveHostWindow(d hostWindowDeps) (application.Window, bool) {
 	if d.current != nil {
 		if w := d.current(); w != nil {
-			return w, nil
+			return w, true
 		}
 	}
 	if d.all != nil {
 		for _, w := range d.all() {
 			if w != nil {
-				return w, nil
+				return w, true
 			}
 		}
 	}
-	var openErr error
-	if d.open != nil {
-		if err := d.open(); err != nil {
-			openErr = err
+	return nil, false
+}
+
+// sendFilesDeps 是「托盘发送文件」流程的外部依赖，做成函数字段便于单测注入。
+type sendFilesDeps struct {
+	device  func(id string) (services.Device, bool)
+	current func() application.Window
+	all     func() []application.Window
+	setHost func(application.Window)
+	pick    func() ([]string, error)
+	send    func(deviceID string, paths []string) (string, error)
+}
+
+// startSendFiles 立刻返回，整段「取宿主窗口 → 弹选择器 → 发送」放 goroutine。
+//
+// 必须异步：托盘回调在主线程，选择器内部 InvokeSyncWithResultAndError 也要抢
+// 主线程（dispatchOnMainThread + Wait），同步跑会互相等死；早先的 time.Sleep
+// 轮询更是把主线程直接堵住。
+//
+// 绝不打开设置窗口：发送文件与设置页无关，之前第三路兜底「没窗口就 Open
+// settings 再等它出现」既多余又是这次故障的直接原因。
+func startSendFiles(device string, d sendFilesDeps) {
+	go runSendFiles(device, d)
+}
+
+// runSendFiles 是 startSendFiles 的同步主体（单测直接调它）。
+func runSendFiles(device string, d sendFilesDeps) {
+	if d.device == nil {
+		return
+	}
+	dev, ok := d.device(device)
+	if !ok {
+		slog.Warn("发送文件：设备不在列表里", "device", device)
+		return
+	}
+	slog.Info("发送文件：开始选择文件", "device", dev.Name)
+	host, hasHost := resolveHostWindow(hostWindowDeps{current: d.current, all: d.all})
+	if !hasHost {
+		slog.Warn("发送文件：无宿主窗口，对话框可能不前置", "device", dev.Name)
+	} else {
+		slog.Info("发送文件：对话框宿主窗口", "device", dev.Name, "window", host.Name())
+	}
+	// 宿主窗口经带外通道交给 PickSendFiles（绑定方法签名不能带 Go 参数），
+	// 对话框才会 AttachToWindow 前置。
+	if d.setHost != nil {
+		d.setHost(host)
+	}
+	var (
+		paths []string
+		derr  error
+	)
+	if d.pick != nil {
+		paths, derr = d.pick()
+	}
+	if d.setHost != nil {
+		d.setHost(nil)
+	}
+	if derr != nil {
+		slog.Warn("发送文件：打开文件选择器失败", "device", dev.Name, "err", derr)
+		return
+	}
+	if len(paths) == 0 {
+		if !hasHost {
+			slog.Info("发送文件：没有选中文件（无宿主窗口，对话框可能未弹出）", "device", dev.Name)
+		} else {
+			slog.Info("发送文件：没有选中文件（用户取消选择）", "device", dev.Name)
 		}
+		return
 	}
-	sleep := d.sleep
-	if sleep == nil {
-		sleep = time.Sleep
-	}
-	for i := 0; i < hostWindowPollAttempts; i++ {
-		sleep(hostWindowPollInterval)
-		if d.current == nil {
+	slog.Info("发送文件：已选文件", "device", dev.Name, "count", len(paths))
+	for _, p := range paths {
+		if d.send == nil {
 			break
 		}
-		if w := d.current(); w != nil {
-			return w, nil
+		if _, serr := d.send(dev.ID, []string{p}); serr != nil {
+			slog.Warn("发送文件失败", "device", dev.Name, "path", p, "err", serr)
 		}
 	}
-	return nil, openErr
 }
