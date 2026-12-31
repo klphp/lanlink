@@ -749,8 +749,9 @@ func main() {
 		trayApp      *tray.Tray
 		trayDisplays = map[string][]tray.Display{} // 设备名 → 已取到的显示器列表
 		// controlModes 设备名 → 当前选中的键鼠控制模式（tray.ControlMode* 之一）。
-		// 只用于托盘菜单打勾，本卡不做真正的捕获/转发链路。
 		controlModes = map[string]string{}
+		// controlError 最近一次「键鼠控制未开始」的原因（空 = 没有失败）；托盘状态行显示它。
+		controlError = ""
 		trayMu       sync.Mutex
 	)
 
@@ -820,6 +821,7 @@ func main() {
 		for k, v := range controlModes {
 			controlCopy[k] = v
 		}
+		ctrlErr := controlError
 		trayMu.Unlock()
 		// 截图保存目录：settings 里是 ~/ 写法，展开成绝对路径给「打开截图保存目录」用。
 		var screenshotDir string
@@ -834,6 +836,7 @@ func main() {
 			SharedDirs:       sharedDirs,
 			ScreenshotDir:    screenshotDir,
 			ControlModes:     controlCopy,
+			ControlError:     ctrlErr,
 			ClipboardEnabled: true,
 			OnSendFiles: func(device string) {
 				dev, ok := deviceByName(device)
@@ -868,13 +871,41 @@ func main() {
 				}
 			},
 			OnControlDevice: func(device string, mode string) {
-				trayMu.Lock()
-				if mode == tray.ControlModeOff {
-					delete(controlModes, device)
-				} else {
-					controlModes[device] = mode
+				dev, ok := deviceByName(device)
+				if !ok {
+					slog.Warn("键鼠控制：设备不在列表里", "device", device)
+					return
 				}
-
+				if mode == tray.ControlModeOff {
+					trayMu.Lock()
+					delete(controlModes, device)
+					trayMu.Unlock()
+					lanlinkSvc.StopControl()
+					slog.Info("键鼠控制已关闭", "device", device)
+					if trayRefreshFn != nil {
+						trayRefreshFn()
+					}
+					return
+				}
+				// 先把控制真正开起来（采集本机键鼠 → input.event），成功才打勾。
+				if err := lanlinkSvc.StartControl(dev.ID, mode); err != nil {
+					slog.Warn("键鼠控制未开始", "device", device, "mode", mode, "err", err)
+					trayMu.Lock()
+					controlError = err.Error()
+					delete(controlModes, device)
+					trayMu.Unlock()
+					if trayRefreshFn != nil {
+						trayRefreshFn()
+					}
+					return
+				}
+				trayMu.Lock()
+				controlModes[device] = mode
+				controlError = ""
+				trayMu.Unlock()
+				if trayRefreshFn != nil {
+					trayRefreshFn()
+				}
 			},
 			OnOpenSettings: func() {
 				if err := windowManager.Open("settings"); err != nil {

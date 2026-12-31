@@ -391,3 +391,26 @@ func TestBuildMenuRemoteSettings(t *testing.T) {
 		t.Error("离线设备项不该有动作")
 	}
 }
+
+// ControlError 非空时状态行下面多一行不可点的原因行；空时不出现（菜单项顺序不变）。
+func TestBuildMenuControlErrorLine(t *testing.T) {
+	base := BuildMenu(Model{OnlineCount: 1})
+	withErr := BuildMenu(Model{OnlineCount: 1, ControlError: "err.input.permissionDenied：请到 系统设置 …"})
+	if len(withErr) != len(base)+1 {
+		t.Fatalf("带原因行应比平常多 1 项：got %d want %d", len(withErr), len(base)+1)
+	}
+	if withErr[1].IsStatus == false || withErr[1].Enabled {
+		t.Errorf("原因行应为不可点的状态行：%+v", withErr[1])
+	}
+	if !strings.Contains(withErr[1].Label, ControlErrorFormat) || !strings.Contains(withErr[1].Label, "err.input.permissionDenied") {
+		t.Errorf("原因行文案不对：%q", withErr[1].Label)
+	}
+	// 去掉原因行之后其余项与不带原因时逐项一致（顺序不受影响）。
+	rest := append([]Item{}, withErr[:1]...)
+	rest = append(rest, withErr[2:]...)
+	for i := range base {
+		if rest[i].Label != base[i].Label {
+			t.Errorf("第 %d 项 = %q，期望 %q", i, rest[i].Label, base[i].Label)
+		}
+	}
+}

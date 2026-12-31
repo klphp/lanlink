@@ -23,6 +23,11 @@ type controlState struct {
 	mu     sync.Mutex
 	cancel context.CancelFunc
 	state  ControlState
+	// gen 每次 StartControl / StopControl 自增；采集 goroutine 退出时只在
+	// 自己的代次仍是最新时才改状态，避免切设备时旧协程把新状态清掉。
+	gen int
+	// sampler 键鼠采样器（nil = 当前平台实现）；测试注入用。
+	sampler input.Sampler
 }
 
 // StartControl 开始控制 deviceID：采集本机键鼠并发 input.event。
@@ -43,7 +48,7 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 	if err != nil {
 		return err
 	}
-	cap := input.NewCapture(nil, m, slog.Default())
+	cap := input.NewCapture(s.ctl.sampler, m, slog.Default())
 	okPerm, perr := cap.Permission()
 	if perr != nil {
 		return fmt.Errorf("%w：%v", input.ErrPermissionDenied, perr)
@@ -55,6 +60,8 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 	s.ctl.mu.Lock()
 	prev := s.ctl.cancel
 	s.ctl.cancel = nil
+	s.ctl.gen++
+	gen := s.ctl.gen
 	s.ctl.mu.Unlock()
 	if prev != nil {
 		prev()
@@ -83,12 +90,12 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 			return nil
 		})
 		s.ctl.mu.Lock()
-		if s.ctl.cancel != nil {
+		if s.ctl.gen == gen {
 			s.ctl.cancel = nil
-		}
-		s.ctl.state.Active = false
-		if runErr != nil {
-			s.ctl.state.LastError = runErr.Error()
+			s.ctl.state.Active = false
+			if runErr != nil {
+				s.ctl.state.LastError = runErr.Error()
+			}
 		}
 		s.ctl.mu.Unlock()
 		if runErr != nil {
@@ -108,6 +115,7 @@ func (s *LanlinkService) StopControl() {
 	cancel := s.ctl.cancel
 	was := s.ctl.state.Active
 	s.ctl.cancel = nil
+	s.ctl.gen++
 	s.ctl.state = ControlState{}
 	s.ctl.mu.Unlock()
 	if cancel != nil {
