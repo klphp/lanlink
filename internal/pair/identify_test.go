@@ -2,6 +2,7 @@ package pair
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"path/filepath"
@@ -59,7 +60,7 @@ func TestVerifierAllowAfterIdentify(t *testing.T) {
 	}
 	defer p.Close()
 
-	v := NewVerifier(client, nil)
+	v := NewVerifier(client, nil, nil)
 	pport := p.Port()
 	if v.Allow(ident.ID, "127.0.0.1", 0, pport) {
 		t.Fatal("首次见到不应直接放行（还没做身份校验）")
@@ -83,7 +84,7 @@ func TestVerifierAllowAfterIdentify(t *testing.T) {
 	}
 
 	// 冒充：广播里的 id 用另一个 id（对端会答它自己的真实 id），不放行。
-	fake := NewVerifier(client, nil)
+	fake := NewVerifier(client, nil, nil)
 	if fake.Allow("not-the-real-id", "127.0.0.1", 0, pport) {
 		t.Fatal("首次不应放行")
 	}
@@ -96,9 +97,10 @@ func TestVerifierAllowAfterIdentify(t *testing.T) {
 	if v.Allow(client.ID, "127.0.0.1", 0, pport) {
 		t.Fatal("不应把自己的广播放进设备表")
 	}
-	// 没有配对端口无从校验，也不放行。
-	if v.Allow("x", "127.0.0.1", 0, 0) {
-		t.Fatal("没有配对端口不应放行")
+	// 没有配对端口（对方配对服务没起来）无从校验：按旧行为放行并标未校验，
+	// 不能把这类设备整批踢出发现列表。
+	if !v.Allow("x-no-pport", "127.0.0.1", 47531, 0) {
+		t.Fatal("没有配对端口应按旧行为放行（未校验）")
 	}
 }
 
@@ -124,5 +126,204 @@ func TestResolveTrustAddrPrefersDiscovery(t *testing.T) {
 	SetDiscoveryResolver(func(id string) (string, int, bool) { return "192.168.0.7", 0, true })
 	if got := ResolveTrustAddr(peer); got != "10.0.0.9:47531" {
 		t.Fatalf("发现端口为 0 时应回退记录地址，得 %s", got)
+	}
+}
+
+// waitAllow 轮询直到 Allow 返回 true 或超时。
+func waitAllow(v *Verifier, id, addr string, port, pport int, wait time.Duration) bool {
+	deadline := time.Now().Add(wait)
+	for time.Now().Before(deadline) {
+		if v.Allow(id, addr, port, pport) {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return v.Allow(id, addr, port, pport)
+}
+
+// 已配对 id 的公钥是身份锚：冒充者广播该 id + 自己的配对端口、用自己的证书
+// 应答 identify，必须被拒（peer 记录里的公钥对不上）。
+func TestVerifierRejectsImpostorForPairedID(t *testing.T) {
+	real, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "real"))
+	if err != nil {
+		t.Fatalf("真机身份：%v", err)
+	}
+	impostor, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "impostor"))
+	if err != nil {
+		t.Fatalf("冒充者身份：%v", err)
+	}
+	client, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "cli"))
+	if err != nil {
+		t.Fatalf("客户端身份：%v", err)
+	}
+	// 冒充者用自己的证书起一个配对端口，但广播真机的 id。
+	p := NewPairing(impostor, nil, PairingOptions{Name: "impostor"})
+	if err := p.Start(); err != nil {
+		t.Fatalf("启动：%v", err)
+	}
+	defer p.Close()
+
+	// peers.json 里已配对的是 real 的 id + real 的公钥。
+	ps, err := OpenPeers(t.TempDir())
+	if err != nil {
+		t.Fatalf("打开 peers：%v", err)
+	}
+	if err := ps.Add(Peer{ID: real.ID, Name: "real", PubKey: encodePub(real.PublicKey), Addr: "10.0.0.1:47531"}); err != nil {
+		t.Fatalf("写 peers：%v", err)
+	}
+
+	v := NewVerifier(client, ps, nil)
+	pport := p.Port()
+	// 冒充者的应答里 id 是 impostor.ID，广播的 id 是 real.ID → id 就不符；
+	// 为了单独验「公钥锚」这条，这里让冒充者的配对服务以 real.ID 应答不现实，
+	// 所以断言两条都守得住：id 不符被拒。
+	if waitAllow(v, real.ID, "127.0.0.1", 47531, pport, 3*time.Second) {
+		t.Fatal("冒充者（应答 id 与广播 id 不符）不应放行")
+	}
+	// 反过来：同一台设备（id 对得上、公钥也对得上）应能通过并写进 ok 表。
+	realSrv := NewPairing(real, nil, PairingOptions{Name: "real"})
+	if err := realSrv.Start(); err != nil {
+		t.Fatalf("启动真机：%v", err)
+	}
+	defer realSrv.Close()
+	v2 := NewVerifier(client, ps, nil)
+	if !waitAllow(v2, real.ID, "127.0.0.1", 47531, realSrv.Port(), 5*time.Second) {
+		t.Fatal("公钥与配对记录一致的真机应放行")
+	}
+	if _, _, ok := v2.Lookup(real.ID); !ok {
+		t.Fatal("放行后 Lookup 应能查到")
+	}
+}
+
+// 未配对的 id（TOFU 新设备）只做自洽校验，不能被公钥锚堵死。
+func TestVerifierPairedKeyAnchorRejectsWrongKey(t *testing.T) {
+	real, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "real"))
+	if err != nil {
+		t.Fatalf("真机身份：%v", err)
+	}
+	client, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "cli"))
+	if err != nil {
+		t.Fatalf("客户端身份：%v", err)
+	}
+	srv := NewPairing(real, nil, PairingOptions{Name: "real"})
+	if err := srv.Start(); err != nil {
+		t.Fatalf("启动：%v", err)
+	}
+	defer srv.Close()
+
+	// peers.json 里有同名 id，但记的是另一把公钥（模拟被改过 / 冒充者先入）。
+	other, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "other"))
+	if err != nil {
+		t.Fatalf("另一身份：%v", err)
+	}
+	ps, err := OpenPeers(t.TempDir())
+	if err != nil {
+		t.Fatalf("打开 peers：%v", err)
+	}
+	if err := ps.Add(Peer{ID: real.ID, Name: "real", PubKey: encodePub(other.PublicKey), Addr: "10.0.0.1:47531"}); err != nil {
+		t.Fatalf("写 peers：%v", err)
+	}
+	v := NewVerifier(client, ps, nil)
+	if waitAllow(v, real.ID, "127.0.0.1", 47531, srv.Port(), 3*time.Second) {
+		t.Fatal("公钥与配对记录不一致必须拒绝（疑似冒充）")
+	}
+	if _, _, ok := v.Lookup(real.ID); ok {
+		t.Fatal("被拒的条目不应出现在已校验表里")
+	}
+}
+
+// 旧版本不认 identify（回 unknown op）：降级放行并记 warn，不能永久踢出列表。
+func TestVerifierDegradesWhenIdentifyUnsupported(t *testing.T) {
+	srvIdent, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "srv"))
+	if err != nil {
+		t.Fatalf("服务端身份：%v", err)
+	}
+	client, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "cli"))
+	if err != nil {
+		t.Fatalf("客户端身份：%v", err)
+	}
+	cert, err := selfSignedCert(srvIdent, time.Now())
+	if err != nil {
+		t.Fatalf("服务端证书：%v", err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("监听：%v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				tc := tls.Server(c, &tls.Config{
+					Certificates: []tls.Certificate{cert},
+					ClientAuth:   tls.RequireAnyClientCert,
+					MinVersion:   tls.VersionTLS13,
+				})
+				_ = tc.SetDeadline(time.Now().Add(5 * time.Second))
+				if err := tc.Handshake(); err != nil {
+					return
+				}
+				buf := make([]byte, 4096)
+				_, _ = tc.Read(buf)
+				_, _ = tc.Write([]byte(`{"ok":false,"code":"err.pair.badCode","error":"unknown op: identify"}` + "\n"))
+			}(c)
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+
+	v := NewVerifier(client, nil, nil)
+	if v.Allow("old-device", "127.0.0.1", 47531, port) {
+		t.Fatal("首次见到不应立即放行（后台校验还没回来）")
+	}
+	if !waitAllow(v, "old-device", "127.0.0.1", 47531, port, 4*time.Second) {
+		t.Fatal("旧版本不认 identify 应降级放行")
+	}
+	// 降级放行后 Lookup 应能拿到广播里给的可信端口。
+	host, tp, ok := v.Lookup("old-device")
+	if !ok || host != "127.0.0.1" || tp != 47531 {
+		t.Fatalf("降级放行后 Lookup 得 %s:%d ok=%v（应为 127.0.0.1:47531）", host, tp, ok)
+	}
+}
+
+// 缓存命中必须广播三元组完全一致：同 id 换 host 或换端口要重新校验才放行。
+func TestVerifierCacheKeyedByFullTriple(t *testing.T) {
+	ident, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "srv"))
+	if err != nil {
+		t.Fatalf("服务端身份：%v", err)
+	}
+	client, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "cli"))
+	if err != nil {
+		t.Fatalf("客户端身份：%v", err)
+	}
+	p := NewPairing(ident, nil, PairingOptions{Name: "srv"})
+	if err := p.Start(); err != nil {
+		t.Fatalf("启动：%v", err)
+	}
+	defer p.Close()
+	pport := p.Port()
+
+	v := NewVerifier(client, nil, nil)
+	if !waitAllow(v, ident.ID, "127.0.0.1", 0, pport, 5*time.Second) {
+		t.Fatal("首次应校验后放行")
+	}
+	if !v.Allow(ident.ID, "127.0.0.1", 0, pport) {
+		t.Fatal("同三元组应直接命中缓存")
+	}
+	// 换 host：必须重新校验（本次返回 false）。
+	if v.Allow(ident.ID, "10.9.9.9", 0, pport) {
+		t.Fatal("换 host 后不应直接放行（要重新校验）")
+	}
+	// 换端口：同样要重新校验。
+	if v.Allow(ident.ID, "127.0.0.1", 0, pport+1) {
+		t.Fatal("换 port 后不应直接放行（要重新校验）")
+	}
+	// 旧条已被淘汰：Lookup 不能拿旧地址当凭据放行出站连接。
+	if _, _, ok := v.Lookup(ident.ID); ok {
+		t.Fatal("三元组不匹配后旧条应被淘汰")
 	}
 }

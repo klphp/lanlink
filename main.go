@@ -223,7 +223,7 @@ func main() {
 		} else {
 			defer pserver.Close()
 			// 身份校验器：发现条目的身份核对 + 出站连接按已校验发现列表解析实际端口。
-			verifier = pair.NewVerifier(ident, slog.Default())
+			verifier = pair.NewVerifier(ident, pstore, slog.Default())
 			pair.SetDiscoveryResolver(verifier.Lookup)
 			svcPeers = pstore
 			svcIdent = ident
