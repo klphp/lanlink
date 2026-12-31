@@ -162,7 +162,13 @@ type Verifier struct {
 	ok      map[string]verifiedEntry
 	pending map[string]bool
 	failed  map[string]time.Time
+	// failLogged 校验失败冷却期的日志限频：同一 id 每 failLogGap 最多一条。
+	failLogged map[string]time.Time
 }
+
+// failLogGap 同一台设备「校验失败冷却中」日志的限频窗口。冷却期（failTTL）
+// 内每次 Allow 都会静默返回 false，没有这条限频日志就完全看不出校验在失败。
+const failLogGap = time.Minute
 
 // verifiedEntry 一条已放行的发现记录。host/advPort/pairPort 是广播里的线索：
 // 缓存命中要求三者与本次广播完全一致（换地址 / 换端口要重新校验，旧条不能当
@@ -185,6 +191,7 @@ func NewVerifier(ident *Identity, peers *Peers, log *slog.Logger) *Verifier {
 		ident: ident, peers: peers, log: log,
 		ttl: 60 * time.Second, failTTL: 5 * time.Second, now: time.Now,
 		ok: map[string]verifiedEntry{}, pending: map[string]bool{}, failed: map[string]time.Time{},
+		failLogged: map[string]time.Time{},
 	}
 }
 
@@ -248,7 +255,19 @@ func (v *Verifier) Allow(id, addr string, port, pairPort int) bool {
 		return false
 	}
 	if t, ok := v.failed[id]; ok && now.Sub(t) < v.failTTL {
+		// 冷却期内不重试、静默返回 false：不补这条限频日志的话，上层只看得到
+		// 「设备一直不在表里」，看不出是校验失败在冷却（同一 id 每分钟最多一条）。
+		warn := false
+		if lt, seen := v.failLogged[id]; !seen || now.Sub(lt) >= failLogGap {
+			v.failLogged[id] = now
+			warn = true
+		}
 		v.mu.Unlock()
+		if warn {
+			v.log.Warn("发现条目身份校验失败冷却中，本轮仍不放行（稍后自动重试）",
+				"peerID", id, "addr", addr, "pairPort", pairPort,
+				"failedFor", now.Sub(t).Round(time.Millisecond).String(), "failTTL", v.failTTL.String())
+		}
 		return false
 	}
 	v.pending[id] = true
@@ -285,7 +304,10 @@ func (v *Verifier) Allow(id, addr string, port, pairPort int) bool {
 			if errors.Is(err, ErrIdentifyMismatch) {
 				v.log.Warn("发现条目已丢弃：身份校验不符", "peerID", wantID, "addr", target, "err", err)
 			} else {
-				v.log.Debug("发现条目身份校验未通过，稍后重试", "peerID", wantID, "addr", target, "err", err)
+				// 连不上 / 超时 / 读不到应答：默认级别下也要留一行，否则「对方
+				// 一直不在设备表里」只能靠猜（冷却 failTTL 后会自动重试）。
+				v.log.Info("发现条目身份校验未通过，稍后重试", "peerID", wantID,
+					"addr", target, "pairPort", pport, "err", err)
 			}
 			return
 		}
