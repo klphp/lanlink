@@ -12,6 +12,7 @@ import { useI18n } from "../i18n";
 import LocalSettingsPanel from "./LocalSettingsPanel.vue";
 import DevicePairingPanel from "./DevicePairingPanel.vue";
 import SharedDirsPanel from "./SharedDirsPanel.vue";
+import RemoteSharedPanel from "./RemoteSharedPanel.vue";
 import McpPanel from "./McpPanel.vue";
 
 type AppInfo = {
@@ -153,6 +154,9 @@ async function installUpdate() {
 
     <!-- ── 共享目录 ── -->
     <SharedDirsPanel />
+
+    <!-- ── 其它设备的共享目录 ── -->
+    <RemoteSharedPanel />
 
     <!-- ── MCP 接口 ── -->
     <McpPanel />
