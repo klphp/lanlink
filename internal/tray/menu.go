@@ -29,7 +29,7 @@ type Item struct {
 }
 
 // Device 是设备列表里的一台设备。Online 为 false 时菜单里标注「（离线）」；
-// Displays 非空时「截取对方屏幕」里该设备展开成二级子菜单（每台显示器一项，
+// Displays 非空时「屏幕截图」里该设备展开成二级子菜单（每台显示器一项，
 // ID 用于发起截屏，Label 显示名字+分辨率）。
 type Device struct {
 	Name     string
@@ -100,25 +100,33 @@ type Model struct {
 const (
 	StatusFormat = "LanLink · 在线 · %d 台设备"
 	// ControlErrorFormat 键鼠控制没起来时，状态行下面那行原因的前缀。
-	ControlErrorFormat     = "键盘鼠标控制未开始："
-	LabelControl           = "键盘鼠标控制"
-	LabelCapture           = "截取对方屏幕"
-	LabelSendFiles         = "发送文件…"
+	ControlErrorFormat = "键盘鼠标控制未开始："
+	LabelControl       = "键盘鼠标控制"
+	LabelCapture       = "屏幕截图"
+	LabelSendFiles     = "发送文件…"
+	// LabelSharedDirs 是己方组的「我的共享目录」，LabelRemoteSharedDirs 是对方组的
+	// 「共享目录」（本卡只加菜单项本身，子菜单仍沿用 sharedDirItems 那份实现；
+	// 远端列目录另开卡）。
 	LabelSharedDirs        = "我的共享目录"
+	LabelRemoteSharedDirs  = "共享目录"
 	LabelOpenScreenshotDir = "打开截图保存目录"
-	LabelOpenSettings      = "打开设置…"
+	LabelOpenSettings      = "设置选项"
 	LabelRemoteSettings    = "远程设置"
-	LabelViewClipboard     = "查看共享剪贴板内容"
+	LabelViewClipboard     = "查看剪贴板内容"
 	LabelQuit              = "退出 LanLink"
 )
 
 // BuildMenu 把模型转成菜单项列表（纯函数，不依赖 Wails）。
 //
-// 顺序与原型一致：
+// 顺序（按「对方」/「己方」两组，组间用分隔线隔开）：
 //
-//	状态行 / 分隔线 / 键盘鼠标控制 ▸ / 截取对方屏幕 ▸ / 发送文件… ▸ /
-//	我的共享目录 ▸ / 分隔线 / 打开设置… /
-//	查看共享剪贴板内容 / 打开截图保存目录 / 分隔线 / 退出 LanLink
+//	状态行（+ 键鼠控制失败原因行） / 分隔线 /
+//	键盘鼠标控制 ▸ / 屏幕截图 ▸ / 发送文件… ▸ / 共享目录 ▸ / 远程设置 ▸ /
+//	分隔线 / 我的共享目录 ▸ / 打开截图保存目录 / 查看剪贴板内容 / 设置选项 /
+//	分隔线 / 退出 LanLink
+//
+// 对方组的「共享目录」本卡只落菜单项，子菜单数据源仍沿用 sharedDirItems
+// （远端「主机列表 → 对方共享目录」另开卡接）。
 func BuildMenu(m Model) []Item {
 	hasDevices := len(m.Devices) > 0
 	hasDirs := len(m.SharedDirs) > 0
@@ -141,6 +149,7 @@ func BuildMenu(m Model) []Item {
 	}
 	return append(items, []Item{
 		Item{IsSeparator: true},
+		// ── 对方组 ──
 		{
 			Label:      LabelControl,
 			Enabled:    hasDevices,
@@ -160,16 +169,10 @@ func BuildMenu(m Model) []Item {
 			Children:   deviceItems(m.Devices, m.OnSendFiles),
 		},
 		{
-			Label:      LabelSharedDirs,
+			Label:      LabelRemoteSharedDirs,
 			Enabled:    hasDirs,
 			HasSubmenu: true,
 			Children:   sharedDirItems(m.SharedDirs, m.OnOpenSharedDir),
-		},
-		{IsSeparator: true},
-		{
-			Label:   LabelOpenSettings,
-			Enabled: m.OnOpenSettings != nil,
-			Action:  m.OnOpenSettings,
 		},
 		{
 			Label:      LabelRemoteSettings,
@@ -177,10 +180,13 @@ func BuildMenu(m Model) []Item {
 			HasSubmenu: true,
 			Children:   remoteSettingsItems(m.Devices, m.OnRemoteSettings),
 		},
+		{IsSeparator: true},
+		// ── 己方组 ──
 		{
-			Label:   LabelViewClipboard,
-			Enabled: m.ClipboardEnabled && m.OnViewClipboard != nil,
-			Action:  m.OnViewClipboard,
+			Label:      LabelSharedDirs,
+			Enabled:    hasDirs,
+			HasSubmenu: true,
+			Children:   sharedDirItems(m.SharedDirs, m.OnOpenSharedDir),
 		},
 		{
 			Label:   LabelOpenScreenshotDir,
@@ -190,6 +196,16 @@ func BuildMenu(m Model) []Item {
 					m.OnOpenScreenshotDir(m.ScreenshotDir)
 				}
 			},
+		},
+		{
+			Label:   LabelViewClipboard,
+			Enabled: m.ClipboardEnabled && m.OnViewClipboard != nil,
+			Action:  m.OnViewClipboard,
+		},
+		{
+			Label:   LabelOpenSettings,
+			Enabled: m.OnOpenSettings != nil,
+			Action:  m.OnOpenSettings,
 		},
 		{IsSeparator: true},
 		{
