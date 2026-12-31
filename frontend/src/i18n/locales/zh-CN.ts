@@ -165,6 +165,8 @@ export const zhCN: Record<string, string> = {
   "clipboard.unlock": "解锁",
   "clipboard.lockedTag": "已锁定",
   "clipboard.remove": "删除",
+  "clipboard.copy": "复制",
+  "clipboard.copyFailed": "复制到剪贴板失败。",
   "clipboard.kindText": "文本",
   "clipboard.kindImage": "图片",
   "clipboard.imageAlt": "剪贴板图片",

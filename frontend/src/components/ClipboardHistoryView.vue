@@ -13,7 +13,7 @@
  * 所有错误按 tErr / formatError 显示出来，不静默吞掉；每次操作后重拉列表。
  */
 import { computed, onMounted, ref } from "vue";
-import { Lock, LockOpen, Trash2, AlertCircle } from "@lucide/vue";
+import { Copy, Lock, LockOpen, Trash2, AlertCircle } from "@lucide/vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { Entry } from "../../bindings/github.com/klphp/lanlink/internal/clipboard/models.js";
 import { useI18n } from "../i18n";
@@ -91,6 +91,40 @@ async function toggleLock(e: Entry) {
     await loadList();
   } catch (err) {
     setRowError(e.id, formatError(err));
+  } finally {
+    rowBusy.value = "";
+  }
+}
+
+// 把这一条的内容复制回系统剪贴板。
+// 只复制，不重新拉列表 —— 不要把这条再追加回列表里（同 hash 后端会去重，但别依赖它）。
+async function copyEntry(e: Entry) {
+  if (rowBusy.value) return;
+  rowBusy.value = e.id;
+  setRowError(e.id, "");
+  keptNotice.value = "";
+  try {
+    if (e.kind === "image") {
+      const b64 = typeof e.data === "string" ? e.data : "";
+      if (!b64) throw new Error("image content unavailable");
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const blob = new Blob([bytes as unknown as BlobPart], {
+        type: "image/png",
+      });
+      const CI = (window as any).ClipboardItem;
+      const clip = navigator.clipboard as any;
+      if (typeof CI === "undefined" || !clip?.write) {
+        throw new Error("image clipboard not supported");
+      }
+      await clip.write([new CI({ "image/png": blob })]);
+    } else {
+      await navigator.clipboard.writeText(e.text ?? "");
+    }
+  } catch (err) {
+    console.warn("[clipboard] 复制失败", err);
+    setRowError(e.id, t("clipboard.copyFailed"));
   } finally {
     rowBusy.value = "";
   }
@@ -334,18 +368,29 @@ onMounted(async () => {
             </div>
           </div>
 
-          <!-- 删除 -->
-          <button
-            type="button"
-            class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-            :disabled="rowBusy === e.id"
-            @click="removeEntry(e)"
-          >
-            <span class="inline-flex items-center gap-1">
-              <Trash2 class="size-3.5 shrink-0" />
-              {{ t("clipboard.remove") }}
-            </span>
-          </button>
+          <!-- 复制 / 删除（都是图标按钮） -->
+          <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              class="shrink-0 rounded-md border border-border p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+              :title="t('clipboard.copy')"
+              :aria-label="t('clipboard.copy')"
+              :disabled="rowBusy === e.id"
+              @click="copyEntry(e)"
+            >
+              <Copy class="size-4 shrink-0" />
+            </button>
+            <button
+              type="button"
+              class="shrink-0 rounded-md border border-border p-1.5 text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+              :title="t('clipboard.remove')"
+              :aria-label="t('clipboard.remove')"
+              :disabled="rowBusy === e.id"
+              @click="removeEntry(e)"
+            >
+              <Trash2 class="size-4 shrink-0" />
+            </button>
+          </div>
         </div>
 
         <div

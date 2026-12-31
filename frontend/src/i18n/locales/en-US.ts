@@ -154,6 +154,8 @@ export const enUS: Record<string, string> = {
   "clipboard.unlock": "Unlock",
   "clipboard.lockedTag": "Locked",
   "clipboard.remove": "Delete",
+  "clipboard.copy": "Copy",
+  "clipboard.copyFailed": "Couldn't copy this entry to the clipboard.",
   "clipboard.kindText": "Text",
   "clipboard.kindImage": "Image",
   "clipboard.imageAlt": "Clipboard image",
