@@ -79,11 +79,11 @@ func (s *LanlinkService) PairWith(code string, deviceID string) error {
 		if !ok || p.Addr == "" {
 			return fmt.Errorf("%w: %s", ErrDeviceNotFound, id)
 		}
-		port := pair.DefaultPairingPort
-		if p.PairPort > 0 {
-			port = p.PairPort // 对方配对端口绑不上时回退过，mDNS TXT 带过来了
+		if p.PairPort <= 0 {
+			// 端口现由系统分配，广播里没带实际配对端口就不能拿默认常量去猜。
+			return fmt.Errorf("%w：%s 的广播未带配对端口", ErrDeviceNotFound, id)
 		}
-		addr = net.JoinHostPort(p.Addr, strconv.Itoa(port))
+		addr = net.JoinHostPort(p.Addr, strconv.Itoa(p.PairPort))
 	}
 	if _, err := pair.PairAtWithPort(context.Background(), addr, s.ident, s.peers, code, s.deviceName(), s.trustPort); err != nil {
 		return err
