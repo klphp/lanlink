@@ -242,6 +242,7 @@ export const enUS: Record<string, string> = {
   "err.shared.notShared": "That folder isn't in the shared list — it may have been removed. Refresh and try again.",
   "err.shared.pathEscape": "That path points outside the shared folder and was refused.",
   "err.shared.accessDenied": "This shared folder's access level doesn't allow that operation.",
+  "err.mount.unsupported": "Mounting a shared folder into Finder isn't supported on this system yet.",
   "err.shared.permissionDenied": "Operations are denied on this device, so this share request was refused.",
   "err.shared.badRequest": "The request was incomplete, so this share action was refused.",
   "err.shared.pickFailed": "Couldn't open the folder chooser. Try again shortly.",

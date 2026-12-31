@@ -81,6 +81,11 @@ const (
 	ErrCodeRateLimited Key = "err.code.rate_limited"
 	ErrCodeNoRelease   Key = "err.code.no_release"
 	ErrCodeCheckFailed Key = "err.code.check_failed"
+
+	// 挂载（WebDAV）
+	//
+	// 本平台不支持把对方共享目录挂到系统文件管理器时用（第一版只做 macOS）。
+	ErrMountUnsupported Key = "err.mount.unsupported"
 )
 
 // All 全部键。测试与文档生成都从这里取，避免漏登记。
@@ -96,5 +101,6 @@ func All() []Key {
 		ErrCodeRateLimited,
 		ErrCodeNoRelease,
 		ErrCodeCheckFailed,
+		ErrMountUnsupported,
 	}
 }

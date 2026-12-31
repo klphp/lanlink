@@ -281,6 +281,17 @@ func (m *Manager) teardown(rec *mounted) {
 	_ = os.RemoveAll(rec.info.MountPoint)
 }
 
+// Mounts 当前挂载的快照（周期刷新里核对设备在线 / 目录是否还在用）。
+func (m *Manager) Mounts() []MountInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]MountInfo, 0, len(m.byKey))
+	for _, rec := range m.byKey {
+		out = append(out, rec.info)
+	}
+	return out
+}
+
 // Count 当前挂载数（测试用）。
 func (m *Manager) Count() int {
 	m.mu.Lock()
