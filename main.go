@@ -398,6 +398,32 @@ func main() {
 			rsrv.Register(pserver)
 			slog.Info("跨机截屏已就绪", "ops", remote.OpDisplays+","+remote.OpCapture)
 
+			// ── 远程设置（可信通道 settings.get / settings.set）──
+			//
+			// 被改的那台自己把关（两道门都在本机判）：操作权限 = 禁止回
+			// err.settings.remoteDenied；配置修改权限 != 跟随回 err.settings.notFollow。
+			// 远程只能改白名单里的常规字段，配置修改权限 / 操作权限一律回绝。
+			settingsRemote := settings.NewRemoteService(settingsStore, settings.RemoteServiceOptions{
+				OpPerm: func() string {
+					if settingsStore != nil {
+						if cur, gerr := settingsStore.Get(); gerr == nil {
+							return cur.OpPermission
+						}
+					}
+					return settings.Default().OpPermission
+				},
+				OnApplied: func(next settings.Settings) {
+					if svcClip != nil {
+						if lerr := svcClip.SetLimit(next.ClipboardLimit); lerr != nil {
+							slog.Warn("远程改剪贴板条数上限后应用到历史失败", "err", lerr)
+						}
+					}
+				},
+				Logger: slog.Default(),
+			})
+			settingsRemote.Register(pserver)
+			slog.Info("远程设置已就绪", "ops", settings.OpGet+","+settings.OpSet)
+
 			// ── 跨机键鼠注入（可信通道 input.event）──
 			//
 			// 被注入方不弹确认框：按本机「操作权限」自动应答（禁止 → 带原因的拒绝）；

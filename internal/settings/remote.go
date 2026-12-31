@@ -1,0 +1,190 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+
+	"github.com/klphp/lanlink/internal/pair"
+)
+
+// 通道操作名（走 internal/pair 的可信通道，一行 JSON 请求 / 一行响应）。
+const (
+	OpGet = "settings.get"
+	OpSet = "settings.set"
+)
+
+// 远程设置错误码（对外即 err.settings.<名>）。
+var (
+	// ErrRemoteDenied 本机操作权限为禁止：远程读写设置一律回绝。
+	ErrRemoteDenied = errors.New("err.settings.remoteDenied")
+	// ErrNotFollow 本机配置修改权限不是「跟随」：不接受远程读写设置。
+	ErrNotFollow = errors.New("err.settings.notFollow")
+	// ErrFieldNotAllowed 不在远程白名单里的字段（含 configMode / opPermission）。
+	ErrFieldNotAllowed = errors.New("err.settings.fieldNotAllowed")
+)
+
+// remoteWhitelist 远程可改字段白名单。
+//
+// configMode / opPermission 只能在本机改（放出去等于让对方给自己提权）；
+// autoStart 要动系统的开机注册，只在本地生效，同样不进白名单。
+var remoteWhitelist = map[string]bool{
+	"receiveDir":       true,
+	"screenshotDir":    true,
+	"screenshotFormat": true,
+	"deviceName":       true,
+	"clipboardLimit":   true,
+}
+
+// RemoteService 远程设置的被请求方：把 settings.get / settings.set 挂到可信通道上。
+//
+// 两道门都在服务端判（以被改的那台机器为准）：
+//  1. 本机操作权限 != 禁止；
+//  2. 本机配置修改权限 == 跟随（follow）。
+//
+// 任一不满足即回可判定的错误码并记 warn，不读也不写 settings.json。
+type RemoteService struct {
+	store  *Store
+	opPerm func() string
+	log    *slog.Logger
+	onSet  func(Settings)
+}
+
+// RemoteServiceOptions 构造参数。
+type RemoteServiceOptions struct {
+	// OpPerm 读本机操作权限（allow / deny）；nil 视为 allow。
+	OpPerm func() string
+	// OnApplied 远程改成功后的回调（主程序拿它把剪贴板条数等即时生效）；可为 nil。
+	OnApplied func(Settings)
+	Logger    *slog.Logger
+}
+
+// NewRemoteService 构造远程设置服务端。
+func NewRemoteService(store *Store, opts RemoteServiceOptions) *RemoteService {
+	log := opts.Logger
+	if log == nil {
+		log = slog.Default()
+	}
+	return &RemoteService{
+		store:  store,
+		opPerm: opts.OpPerm,
+		log:    log,
+		onSet:  opts.OnApplied,
+	}
+}
+
+// Register 把 settings.get / settings.set 挂到可信通道服务端上。
+func (s *RemoteService) Register(srv *pair.Server) {
+	if srv == nil || s == nil {
+		return
+	}
+	srv.Handle(OpGet, s.handleGet)
+	srv.Handle(OpSet, s.handleSet)
+}
+
+// inbound 两道门。不通过时返回可判定的错误码（调用方直接把它带回去）。
+func (s *RemoteService) inbound(op string) error {
+	if s.opPerm != nil && s.opPerm() == OpPermissionDeny {
+		s.log.Warn("远程设置被拒：本机操作权限为禁止", "op", op, "err", ErrRemoteDenied.Error())
+		return ErrRemoteDenied
+	}
+	cur, err := s.store.Get()
+	if err != nil {
+		s.log.Warn("远程设置被拒：本机设置文件读不出来", "op", op, "err", err)
+		return errors.New("本机设置文件无法读取")
+	}
+	if cur.ConfigMode != ConfigModeFollow {
+		s.log.Warn("远程设置被拒：本机配置修改权限为自主", "op", op, "err", ErrNotFollow.Error())
+		return ErrNotFollow
+	}
+	return nil
+}
+
+// handleGet 回本机当前设置。
+func (s *RemoteService) handleGet(_ context.Context, _ json.RawMessage) (any, error) {
+	if err := s.inbound(OpGet); err != nil {
+		return nil, err
+	}
+	cur, err := s.store.Get()
+	if err != nil {
+		return nil, errors.New("本机设置文件无法读取")
+	}
+	return cur, nil
+}
+
+// setRequest settings.set 的请求负载：要改的字段（键为 settings 的 JSON 字段名）。
+type setRequest struct {
+	Patch map[string]json.RawMessage `json:"patch"`
+}
+
+// handleSet 按白名单局部改设置。先整份检查白名单：有一个不允许的键就整单拒绝，
+// 一个字段都不落盘。取值校验复用 Store.Patch（与本机 UpdateSettings 同一套）。
+func (s *RemoteService) handleSet(_ context.Context, body json.RawMessage) (any, error) {
+	if err := s.inbound(OpSet); err != nil {
+		return nil, err
+	}
+	var req setRequest
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, errors.New("请求不是合法 JSON")
+		}
+	}
+	if len(req.Patch) == 0 {
+		return nil, fmt.Errorf("%w：缺少要改的字段", ErrFieldNotAllowed)
+	}
+	keys := make([]string, 0, len(req.Patch))
+	for k := range req.Patch {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		if !remoteWhitelist[k] {
+			s.log.Warn("远程设置被拒：字段不允许远程修改", "field", k, "err", ErrFieldNotAllowed.Error())
+			return nil, fmt.Errorf("%w：%s", ErrFieldNotAllowed, k)
+		}
+	}
+	next, err := s.store.Patch(func(cur *Settings) error {
+		for _, k := range keys {
+			if derr := decodeField(cur, k, req.Patch[k]); derr != nil {
+				return derr
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		s.log.Warn("远程设置写入失败", "fields", strings.Join(keys, ","), "err", err)
+		return nil, err
+	}
+	s.log.Info("远程设置已修改", "fields", strings.Join(keys, ","))
+	if s.onSet != nil {
+		s.onSet(next)
+	}
+	return next, nil
+}
+
+// decodeField 把补丁里一个字段的值解进 cur。取值合法性由 Patch 的 validate 兜底。
+func decodeField(cur *Settings, key string, raw json.RawMessage) error {
+	var err error
+	switch key {
+	case "receiveDir":
+		err = json.Unmarshal(raw, &cur.ReceiveDir)
+	case "screenshotDir":
+		err = json.Unmarshal(raw, &cur.ScreenshotDir)
+	case "screenshotFormat":
+		err = json.Unmarshal(raw, &cur.ScreenshotFormat)
+	case "deviceName":
+		err = json.Unmarshal(raw, &cur.DeviceName)
+	case "clipboardLimit":
+		err = json.Unmarshal(raw, &cur.ClipboardLimit)
+	default:
+		return fmt.Errorf("%w：%s", ErrFieldNotAllowed, key)
+	}
+	if err != nil {
+		return fmt.Errorf("字段 %s 的值不合法：%v", key, err)
+	}
+	return nil
+}
