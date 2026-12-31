@@ -332,6 +332,13 @@ export function RemoteSharedDirs(node: string): $CancellablePromise<shared$0.Ent
 }
 
 /**
+ * RemoteSharedTarget 取走（读后清空）托盘指定的远程共享目录目标设备 ID；没有则空串。
+ */
+export function RemoteSharedTarget(): $CancellablePromise<string> {
+    return $Call.ByID(218863106);
+}
+
+/**
  * RemoteWriteFile 把 data 写进设备 node 上共享目录 dirID 内的 relPath（新建或覆盖同名）。
  * 对方该目录只有只读权限时回 err.shared.accessDenied。
  */
@@ -401,6 +408,16 @@ export function SetMcpEnabled(on: boolean): $CancellablePromise<void> {
  */
 export function SetRemoteSettingsTarget(node: string): $CancellablePromise<void> {
     return $Call.ByID(944449802, node);
+}
+
+/**
+ * SetRemoteSharedTarget 记下要打开哪台设备的共享目录面板，并通知窗口切换。
+ * 
+ * 先写 pending：窗口没开时前端 mount 后会调 RemoteSharedTarget() 取走；
+ * 窗口已开时前端收到事件也会来取（同一个值，取一个清一个）。
+ */
+export function SetRemoteSharedTarget(node: string): $CancellablePromise<void> {
+    return $Call.ByID(2209772074, node);
 }
 
 /**
