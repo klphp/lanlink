@@ -187,12 +187,32 @@ func main() {
 			// 可信通道与其余功能照旧。
 			if pr := pair.NewPairing(ident, pstore, pair.PairingOptions{Name: devName, TrustPort: pserver.Port()}); pr != nil {
 				if err := pr.Start(); err != nil {
-					slog.Warn("配对端口启动失败（配对码不可用，其余不受影响）", "err", err)
+					slog.Warn("配对端口启动失败（自动信任不可用，其余不受影响）", "err", err)
 				} else {
 					defer pr.Close()
 					svcPairing = pr
 					svcPairPort = pr.Port()
 					slog.Info("配对服务已启动", "port", pr.Port())
+
+					// ── 自动信任（TOFU）：发现到设备就自动握手，不再需要配对码 ──
+					//
+					// 订阅发现表，看到一台还没信任的设备就用它的配对端口发起一次
+					// trust 握手，双方各自写 peers.json。自己（同 ID）跳过，已信任跳过，
+					// 同一设备 15 秒内只试一次，并发上限 8 —— 100 台设备也不会一下开一堆连接。
+					autoTrust := pair.NewAutoTrust(ident, pstore, pair.AutoTrustOptions{
+						Name: devName, TrustPort: pserver.Port(), Logger: slog.Default(),
+					})
+					consider := func(peers []discovery.Peer) {
+						for _, p := range peers {
+							if !p.Online || p.Addr == "" {
+								continue
+							}
+							autoTrust.Consider(discCtx, p.ID, p.Name, p.Addr, p.PairPort)
+						}
+					}
+					cancelSub := disc.Subscribe(consider)
+					defer cancelSub()
+					go consider(disc.List())
 				}
 			}
 

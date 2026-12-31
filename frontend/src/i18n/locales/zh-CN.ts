@@ -53,7 +53,7 @@ export const zhCN: Record<string, string> = {
   "settings.local.change": "更改",
 
   // ── 设置 · 设备与配对 ──
-  "settings.pairing.title": "设备与配对",
+  "settings.pairing.title": "设备",
   "settings.pairing.refresh": "刷新",
   "settings.pairing.refreshing": "刷新中…",
   "settings.pairing.myDevice": "我的设备",
@@ -61,24 +61,14 @@ export const zhCN: Record<string, string> = {
   "settings.pairing.copy": "复制",
   "settings.pairing.copied": "已复制",
   "settings.pairing.copyFailed": "复制失败",
-  "settings.pairing.myCodeTitle": "我的配对码",
-  "settings.pairing.myCodeHint": "让对方设备输入这 6 位数字完成配对。",
-  "settings.pairing.showCode": "显示配对码",
-  "settings.pairing.regenerate": "重新生成",
   "settings.pairing.working": "处理中…",
-  "settings.pairing.expiresIn": "剩余",
-  "settings.pairing.codeExpiredNotice": "已过期，请重新生成。",
   "settings.pairing.devices": "设备",
   "settings.pairing.empty": "还没有发现设备。",
   "settings.pairing.online": "在线",
   "settings.pairing.offline": "离线",
   "settings.pairing.paired": "已配对",
   "settings.pairing.unpaired": "未配对",
-  "settings.pairing.pair": "配对",
   "settings.pairing.unpair": "解除配对",
-  "settings.pairing.codePlaceholder": "输入对方设备显示的 6 位码",
-  "settings.pairing.confirmPair": "确认配对",
-  "settings.pairing.cancel": "取消",
 
   // ── 设置 · 共享目录 ──
   "settings.shared.title": "共享目录",

@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
- * 设备与配对面板（设置页里与本机设置并列的一块）。
+ * 设备面板（设置页里与本机设置并列的一块）。
  *
- * 数据全部走 LanlinkService 的配对门面：MyDevice / ListDevices / StartPairing /
- * PairWith / Unpair。配对码的格式与校验归后端，前端只把码原样传过去，
- * 失败时显示后端返回的错误文案（tErr），不静默吞掉。
+ * 数据全部走 LanlinkService 的门面：MyDevice / ListDevices / Unpair。
+ * 同一局域网里发现到设备就自动信任（TOFU，后端做），这里只列设备、显示
+ * 在线/可信状态、可解除信任；失败时显示后端返回的错误文案（tErr），不静默吞掉。
  */
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
@@ -47,61 +47,12 @@ async function copyFingerprint() {
   }, 2000);
 }
 
-// ── 本机配对码（给对方输入） ──
-const pairCode = ref("");
-const expiresAtMs = ref(0);
-const now = ref(Date.now());
-const codeBusy = ref(false);
-const codeError = ref("");
-let ticker: ReturnType<typeof setInterval> | undefined;
-
-const remainingSec = computed(() =>
-  expiresAtMs.value
-    ? Math.max(0, Math.floor((expiresAtMs.value - now.value) / 1000))
-    : 0,
-);
-const codeExpired = computed(() => !!pairCode.value && remainingSec.value <= 0);
-const remainingText = computed(() => {
-  const s = remainingSec.value;
-  if (s <= 0) return "";
-  const mm = Math.floor(s / 60);
-  const ss = String(s % 60).padStart(2, "0");
-  return `${mm}:${ss}`;
-});
-
-function ensureTicker() {
-  if (ticker) return;
-  ticker = setInterval(() => {
-    now.value = Date.now();
-  }, 1000);
-}
-
-async function startPairing() {
-  if (codeBusy.value) return;
-  codeBusy.value = true;
-  codeError.value = "";
-  try {
-    const [code, exp] = await LanlinkService.StartPairing();
-    pairCode.value = code;
-    const ms = Date.parse(exp);
-    expiresAtMs.value = Number.isNaN(ms) ? Date.now() + 5 * 60 * 1000 : ms;
-    now.value = Date.now();
-    ensureTicker();
-  } catch (e) {
-    codeError.value = formatError(e);
-  } finally {
-    codeBusy.value = false;
-  }
-}
-
 // ── 设备列表 ──
 const devices = ref<Device[]>([]);
 const loading = ref(true);
 const loadError = ref("");
 const rowBusy = ref("");
 const rowErrors = ref<Record<string, string>>({});
-const activePairId = ref("");
-const codeInput = ref("");
 
 // 已配对的排前面，其余按在线优先
 const sortedDevices = computed(() =>
@@ -132,38 +83,6 @@ async function loadDevices() {
   }
 }
 
-function canPair(d: Device): boolean {
-  return !d.paired && d.online && !!d.id && rowBusy.value !== d.id;
-}
-
-function beginPair(d: Device) {
-  activePairId.value = d.id;
-  codeInput.value = "";
-  setRowError(d.id, "");
-}
-
-function cancelPair() {
-  activePairId.value = "";
-  codeInput.value = "";
-}
-
-async function confirmPair(d: Device) {
-  if (rowBusy.value) return;
-  rowBusy.value = d.id;
-  setRowError(d.id, "");
-  try {
-    // 码原样传给后端，格式与对错由后端判断
-    await LanlinkService.PairWith(codeInput.value, d.id);
-    activePairId.value = "";
-    codeInput.value = "";
-    await loadDevices();
-  } catch (e) {
-    setRowError(d.id, formatError(e));
-  } finally {
-    rowBusy.value = "";
-  }
-}
-
 async function unpair(d: Device) {
   if (rowBusy.value) return;
   rowBusy.value = d.id;
@@ -184,7 +103,6 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
-  if (ticker) clearInterval(ticker);
   if (copyTimer) clearTimeout(copyTimer);
 });
 </script>
@@ -246,53 +164,6 @@ onUnmounted(() => {
       </div>
       <div v-if="myDeviceError" class="mt-2 text-xs text-destructive">
         {{ myDeviceError }}
-      </div>
-    </div>
-
-    <!-- 本机配对码 -->
-    <div class="mt-4 rounded-md border border-border/70 p-3">
-      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
-        <div class="min-w-0">
-          <div class="text-xs font-medium text-muted-foreground">
-            {{ t("settings.pairing.myCodeTitle") }}
-          </div>
-          <div class="text-xs text-muted-foreground">
-            {{ t("settings.pairing.myCodeHint") }}
-          </div>
-        </div>
-        <button
-          type="button"
-          class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
-          :disabled="codeBusy"
-          @click="startPairing"
-        >
-          {{
-            codeBusy
-              ? t("settings.pairing.working")
-              : pairCode
-                ? t("settings.pairing.regenerate")
-                : t("settings.pairing.showCode")
-          }}
-        </button>
-      </div>
-
-      <div v-if="pairCode" class="flex flex-wrap items-end gap-x-4 gap-y-1">
-        <span
-          class="font-mono text-3xl font-semibold tabular-nums"
-          :class="codeExpired ? 'text-muted-foreground line-through' : ''"
-          style="letter-spacing: 0.15em"
-        >
-          {{ pairCode }}
-        </span>
-        <span v-if="!codeExpired" class="shrink-0 text-xs text-muted-foreground">
-          {{ t("settings.pairing.expiresIn") }} {{ remainingText }}
-        </span>
-        <span v-else class="shrink-0 text-xs text-destructive">
-          {{ t("settings.pairing.codeExpiredNotice") }}
-        </span>
-      </div>
-      <div v-if="codeError" class="mt-2 text-xs text-destructive">
-        {{ codeError }}
       </div>
     </div>
 
@@ -361,53 +232,6 @@ onUnmounted(() => {
               @click="unpair(d)"
             >
               {{ t("settings.pairing.unpair") }}
-            </button>
-            <button
-              v-else-if="canPair(d) && activePairId !== d.id"
-              type="button"
-              class="shrink-0 whitespace-nowrap rounded-md border border-primary px-3 py-1 text-xs text-primary transition-colors hover:bg-primary hover:text-primary-foreground disabled:opacity-50"
-              :disabled="rowBusy === d.id"
-              @click="beginPair(d)"
-            >
-              {{ t("settings.pairing.pair") }}
-            </button>
-          </div>
-
-          <!-- 配对码输入：点「配对」后展开 -->
-          <div
-            v-if="activePairId === d.id && !d.paired"
-            class="mt-2 flex flex-wrap items-center gap-2"
-          >
-            <input
-              v-model="codeInput"
-              type="text"
-              inputmode="numeric"
-              autocomplete="off"
-              maxlength="6"
-              class="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 font-mono text-xs"
-              :placeholder="t('settings.pairing.codePlaceholder')"
-              :aria-label="t('settings.pairing.codePlaceholder')"
-              @keydown.enter="confirmPair(d)"
-              @keydown.esc="cancelPair"
-            />
-            <button
-              type="button"
-              class="shrink-0 whitespace-nowrap rounded-md bg-primary px-3 py-1 text-xs text-primary-foreground transition-colors disabled:opacity-50"
-              :disabled="rowBusy === d.id"
-              @click="confirmPair(d)"
-            >
-              {{
-                rowBusy === d.id
-                  ? t("settings.pairing.working")
-                  : t("settings.pairing.confirmPair")
-              }}
-            </button>
-            <button
-              type="button"
-              class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
-              @click="cancelPair"
-            >
-              {{ t("settings.pairing.cancel") }}
             </button>
           </div>
 
