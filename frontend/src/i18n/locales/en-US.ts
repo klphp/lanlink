@@ -112,6 +112,11 @@ export const enUS: Record<string, string> = {
   "settings.remoteSettings.noChanges": "No changes",
   "settings.remoteSettings.loading": "Reading that device's settings…",
   "settings.remoteSettings.retry": "Retry",
+  "settings.remoteSettings.mcpEnabled": "MCP switch",
+  "settings.remoteSettings.sharedTitle": "Shared folder permissions on that device",
+  "settings.remoteSettings.sharedEmpty": "That device isn't sharing any folder.",
+  "settings.remoteSettings.sharedLoading": "Reading shared folders on that device…",
+  "settings.remoteSettings.sharedUpdated": "Changed to: {access}",
 
   "settings.remoteDirPicker.title": "Choose a folder on that device",
   "settings.remoteDirPicker.up": "Up",

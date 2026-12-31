@@ -2,9 +2,11 @@
 /**
  * 远程模式下的设置表单：改的是那台设备的设置（走可信通道 settings.get / settings.set）。
  *
- * 只放后端白名单里的三项（见 internal/settings/remote.go 的 remoteWhitelist）：
- * 设备名、接收目录、截图目录。截图格式（固定 png）、剪贴板条数（固定 99）、
- * 配置修改权限 / 操作权限 / 开机自启动等都不在这里出现。
+ * 白名单里的项（见 internal/settings/remote.go 的 remoteWhitelist）：设备名、接收目录、
+ * 截图目录、MCP 开关。截图格式（固定 png）、剪贴板条数（固定 99）、配置修改权限 /
+ * 操作权限 / 开机自启动等都不在这里出现。
+ * 那台设备的共享目录权限单独走 share.setAccess 通道（RemoteSharedDirs /
+ * RemoteSetSharedDirAccess）：点档位立即生效并重新拉取，不随下面「保存」提交。
  * 读写口径：
  *   · 进面板先 RemoteGetSettings 拉一次，表单以后端返回为准，不拿本机设置顶替；
  *   · 保存时只把改动过的字段组成 patch 送 RemoteSetSettings，没碰过的字段不覆盖；
@@ -15,6 +17,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { AlertCircle, Check, Loader2 } from "@lucide/vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { Settings } from "../../bindings/github.com/klphp/lanlink/internal/settings/models.js";
+import type { Entry as SharedEntry } from "../../bindings/github.com/klphp/lanlink/internal/shared/models.js";
 import { useI18n } from "../i18n";
 import { formatError } from "../utils/formatError";
 import RemoteDirPicker from "./RemoteDirPicker.vue";
@@ -34,11 +37,12 @@ const savedMsg = ref("");
 const original = ref<Settings | null>(null);
 /** 表单里的草稿 */
 const draft = ref<Settings | null>(null);
-/** 只允许远程改的三个字段（其余字段后端一律拒绝，带上就整单失败）。 */
+/** 只允许远程改的字段（其余字段后端一律拒绝，带上就整单失败）。 */
 type RemotePatch = {
   receiveDir?: string;
   screenshotDir?: string;
   deviceName?: string;
+  mcpEnabled?: boolean;
 };
 
 function buildPatch(): RemotePatch {
@@ -49,6 +53,7 @@ function buildPatch(): RemotePatch {
   if (d.receiveDir !== o.receiveDir) patch.receiveDir = d.receiveDir;
   if (d.screenshotDir !== o.screenshotDir) patch.screenshotDir = d.screenshotDir;
   if (d.deviceName !== o.deviceName) patch.deviceName = d.deviceName;
+  if (d.mcpEnabled !== o.mcpEnabled) patch.mcpEnabled = d.mcpEnabled;
   return patch;
 }
 
@@ -96,6 +101,72 @@ async function save() {
   }
 }
 
+// ── 那台设备的共享目录权限（立即生效，不走上面的 patch） ──
+/** 权限取值，与 internal/shared 的 ro / rw / modify 一一对应。 */
+const accessOptions = ["ro", "rw", "modify"] as const;
+type Access = (typeof accessOptions)[number];
+
+const sharedDirs = ref<SharedEntry[]>([]);
+const sharedLoading = ref(true);
+const sharedError = ref("");
+const sharedUpdated = ref("");
+/** 正在改档的目录 path（空串 = 没有在改） */
+const sharedBusy = ref("");
+const sharedRowErrors = ref<Record<string, string>>({});
+
+function normalizedAccess(v: string): Access | "" {
+  return (accessOptions as readonly string[]).includes(v) ? (v as Access) : "";
+}
+
+let sharedSeq = 0;
+
+async function loadShared() {
+  const seq = ++sharedSeq;
+  sharedLoading.value = true;
+  sharedError.value = "";
+  try {
+    const list = await LanlinkService.RemoteSharedDirs(props.deviceId);
+    // 换设备时晚到的上一次响应直接丢掉
+    if (seq !== sharedSeq) return;
+    sharedDirs.value = list ?? [];
+  } catch (e) {
+    if (seq !== sharedSeq) return;
+    sharedError.value = formatError(e);
+  } finally {
+    if (seq === sharedSeq) sharedLoading.value = false;
+  }
+}
+
+async function setSharedAccess(entry: SharedEntry, access: Access) {
+  if (sharedBusy.value || saving.value) return;
+  // 未知档位不高亮任何一档，也不短路：原样交给后端判
+  const cur = normalizedAccess(entry.access);
+  if (cur && cur === access) return;
+  sharedBusy.value = entry.path;
+  sharedUpdated.value = "";
+  sharedRowErrors.value = { ...sharedRowErrors.value, [entry.path]: "" };
+  try {
+    await LanlinkService.RemoteSetSharedDirAccess(
+      props.deviceId,
+      entry.path,
+      access,
+    );
+    // 以那台设备重新报回来的为准
+    await loadShared();
+    sharedUpdated.value = t("settings.remoteSettings.sharedUpdated").replace(
+      "{access}",
+      t(`settings.shared.access.${access}`),
+    );
+  } catch (e) {
+    sharedRowErrors.value = {
+      ...sharedRowErrors.value,
+      [entry.path]: formatError(e),
+    };
+  } finally {
+    sharedBusy.value = "";
+  }
+}
+
 // 目录选择走「那台设备上的目录选择器」：选出来的路径是那台设备的绝对路径，
 // 原样写进补丁送给它，能不能用由它自己判（前端不改写、不校验）。
 function openPicker(field: "receiveDir" | "screenshotDir") {
@@ -115,7 +186,10 @@ function onPickedDir(path: string) {
   draft.value = { ...draft.value, [field]: path };
 }
 
-onMounted(() => void load());
+onMounted(() => {
+  void load();
+  void loadShared();
+});
 
 // 窗口开着时托盘换设备（v-if 不重建组件，靠 deviceId 变化重拉）：旧表单和旧错误一并清掉
 watch(
@@ -126,7 +200,13 @@ watch(
     draft.value = null;
     actionError.value = "";
     savedMsg.value = "";
+    sharedDirs.value = [];
+    sharedError.value = "";
+    sharedUpdated.value = "";
+    sharedRowErrors.value = {};
+    sharedBusy.value = "";
     void load();
+    void loadShared();
   },
 );
 </script>
@@ -223,6 +303,37 @@ watch(
           </button>
         </div>
 
+        <!-- MCP 开关 -->
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-medium">
+              {{ t("settings.remoteSettings.mcpEnabled") }}
+            </div>
+            <div class="text-xs text-muted-foreground">
+              {{
+                draft.mcpEnabled
+                  ? t("settings.mcp.on")
+                  : t("settings.mcp.off")
+              }}
+            </div>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="!!draft.mcpEnabled"
+            :aria-label="t('settings.remoteSettings.mcpEnabled')"
+            class="relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50"
+            :class="draft.mcpEnabled ? 'bg-primary' : 'bg-muted'"
+            :disabled="saving"
+            @click="draft.mcpEnabled = !draft.mcpEnabled"
+          >
+            <span
+              class="absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all"
+              :class="draft.mcpEnabled ? 'left-[18px]' : 'left-0.5'"
+            />
+          </button>
+        </div>
+
         <!-- 目录选择器：列的是那台设备上的目录 -->
         <RemoteDirPicker
           v-if="pickerFor"
@@ -260,6 +371,86 @@ watch(
       >
         <AlertCircle :size="14" class="mt-0.5 shrink-0 text-destructive" />
         <span class="min-w-0 select-text break-all">{{ actionError }}</span>
+      </div>
+    </div>
+
+    <!-- 那台设备的共享目录权限：点档位立即生效 -->
+    <div class="rounded-lg border border-border bg-card p-6">
+      <h2 class="mb-3 text-sm font-semibold">
+        {{ t("settings.remoteSettings.sharedTitle") }}
+      </h2>
+
+      <div
+        v-if="sharedLoading"
+        class="flex items-center gap-2 text-xs text-muted-foreground"
+      >
+        <Loader2 :size="13" class="shrink-0 animate-spin" />
+        <span class="min-w-0">{{ t("settings.remoteSettings.sharedLoading") }}</span>
+      </div>
+
+      <div
+        v-else-if="sharedError"
+        class="flex flex-wrap items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs"
+      >
+        <AlertCircle :size="14" class="shrink-0 text-destructive" />
+        <span class="min-w-0 flex-1 select-text break-words">{{ sharedError }}</span>
+        <button
+          type="button"
+          class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          @click="loadShared()"
+        >
+          {{ t("settings.remoteSettings.retry") }}
+        </button>
+      </div>
+
+      <div
+        v-else-if="sharedDirs.length === 0"
+        class="text-xs text-muted-foreground"
+      >
+        {{ t("settings.remoteSettings.sharedEmpty") }}
+      </div>
+
+      <div v-else class="space-y-2">
+        <div
+          v-for="d in sharedDirs"
+          :key="d.path"
+          class="rounded-md border border-border/70 p-3"
+        >
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span
+              class="min-w-0 flex-1 truncate text-sm font-medium"
+              :title="d.path"
+            >
+              {{ d.path }}
+            </span>
+            <div class="flex shrink-0 flex-wrap items-center gap-1.5">
+              <button
+                v-for="a in accessOptions"
+                :key="a"
+                type="button"
+                class="shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1 text-xs transition-colors disabled:opacity-50"
+                :class="
+                  normalizedAccess(d.access) === a
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-border text-muted-foreground hover:bg-accent hover:text-accent-foreground'
+                "
+                :disabled="!!sharedBusy || saving"
+                @click="setSharedAccess(d, a)"
+              >
+                {{ t(`settings.shared.access.${a}`) }}
+              </button>
+            </div>
+          </div>
+          <div
+            v-if="sharedRowErrors[d.path]"
+            class="mt-2 select-text break-words text-xs text-destructive"
+          >
+            {{ sharedRowErrors[d.path] }}
+          </div>
+        </div>
+        <div v-if="sharedUpdated" class="min-w-0 text-xs text-muted-foreground">
+          {{ sharedUpdated }}
+        </div>
       </div>
     </div>
   </div>

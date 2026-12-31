@@ -123,6 +123,11 @@ export const zhCN: Record<string, string> = {
   "settings.remoteSettings.noChanges": "没有改动",
   "settings.remoteSettings.loading": "正在读那台设备的设置…",
   "settings.remoteSettings.retry": "重试",
+  "settings.remoteSettings.mcpEnabled": "MCP 开关",
+  "settings.remoteSettings.sharedTitle": "那台设备的共享目录权限",
+  "settings.remoteSettings.sharedEmpty": "那台设备没有共享任何目录。",
+  "settings.remoteSettings.sharedLoading": "正在读那台设备的共享目录…",
+  "settings.remoteSettings.sharedUpdated": "已改为：{access}",
 
   "settings.remoteDirPicker.title": "选择那台设备上的目录",
   "settings.remoteDirPicker.up": "上一级",
