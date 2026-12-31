@@ -97,6 +97,9 @@ type LanlinkService struct {
 	// inject 跨机键鼠注入发起方（走可信通道 input.event）。
 	inject *input.Client
 
+	// ctl 本机作为控制端时的键鼠采集状态（同一时刻只控制一台设备）。
+	ctl controlState
+
 	// sharedStore 本机共享目录表（唯一写入方）；main 构造后 AttachShared 挂上。
 	sharedStore *shared.Store
 

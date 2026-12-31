@@ -874,11 +874,7 @@ func main() {
 				} else {
 					controlModes[device] = mode
 				}
-				trayMu.Unlock()
-				slog.Info("键盘鼠标控制模式已记录（本轮只记录，不做捕获与转发）", "device", device, "mode", mode)
-				if trayRefreshFn != nil {
-					trayRefreshFn()
-				}
+
 			},
 			OnOpenSettings: func() {
 				if err := windowManager.Open("settings"); err != nil {
