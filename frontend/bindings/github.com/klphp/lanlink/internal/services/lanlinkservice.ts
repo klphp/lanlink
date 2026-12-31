@@ -294,13 +294,24 @@ export function RemoteReadFile(node: string, dirID: string, relPath: string): $C
 /**
  * RemoteSetSettings 改设备 node 的设置（可信通道 settings.set）。
  * 
- * patch 的键是 settings 的 JSON 字段名（receiveDir / screenshotDir /
- * screenshotFormat / deviceName / clipboardLimit）；配置修改权限、操作权限
- * 以及任何不在白名单里的键都会被对方回绝并带回 err.settings.fieldNotAllowed。
+ * patch 的键是 settings 的 JSON 字段名（只有 receiveDir / screenshotDir /
+ * deviceName 可远程改）；配置修改权限、操作权限以及任何不在白名单里的键
+ * 都会被对方回绝并带回 err.settings.fieldNotAllowed。
+ * screenshotFormat、clipboardLimit 已固定（png / 99），不再在白名单里。
  * 取值校验由对方复用本机 UpdateSettings 的那一套。
  */
 export function RemoteSetSettings(node: string, patch: { [_ in string]?: any } | null): $CancellablePromise<void> {
     return $Call.ByID(852069519, node, patch);
+}
+
+/**
+ * RemoteSetSharedDirAccess 改设备 node 上某个已有共享目录的权限档位（ro / rw / modify）。
+ * 对方操作权限为禁止回 err.shared.permissionDenied；配置修改权限不是跟随回
+ * err.settings.notFollow；目录不在共享列表里回 err.shared.notShared；取值非法回
+ * err.shared.badAccess。不增删目录。
+ */
+export function RemoteSetSharedDirAccess(node: string, root: string, access: string): $CancellablePromise<void> {
+    return $Call.ByID(2353150520, node, root, access);
 }
 
 /**
@@ -443,7 +454,8 @@ export function Unpair(deviceID: string): $CancellablePromise<void> {
  * UpdateSettings 整体保存本机设置。取值校验由后端做（前端不重复校验），
  * 校验失败时错误里点名是哪个字段。
  * 
- * 剪贴板上限改了就同步给正在跑的剪贴板历史：否则要重启才生效。
+ * 剪贴板条数固定 99（不再随设置变），这里仍同步一次上限，
+ * 免得运行中的历史队列用的还是旧值。
  */
 export function UpdateSettings(v: settings$0.Settings): $CancellablePromise<void> {
     return $Call.ByID(1195502896, v);

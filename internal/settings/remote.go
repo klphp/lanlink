@@ -38,6 +38,7 @@ var remoteWhitelist = map[string]bool{
 	"receiveDir":    true,
 	"screenshotDir": true,
 	"deviceName":    true,
+	"mcpEnabled":    true,
 }
 
 // RemoteService 远程设置的被请求方：把 settings.get / settings.set 挂到可信通道上。
@@ -205,6 +206,8 @@ func decodeField(cur *Settings, key string, raw json.RawMessage) error {
 		err = json.Unmarshal(raw, &cur.ScreenshotDir)
 	case "deviceName":
 		err = json.Unmarshal(raw, &cur.DeviceName)
+	case "mcpEnabled":
+		err = json.Unmarshal(raw, &cur.McpEnabled)
 	default:
 		return fmt.Errorf("%w：%s", ErrFieldNotAllowed, key)
 	}

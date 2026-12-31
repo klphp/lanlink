@@ -117,6 +117,8 @@ func main() {
 		svcInputCli *input.Client
 		// 本机共享目录表（唯一写入方，shared.json）。
 		svcSharedStore *shared.Store
+		// 远程改到 mcpEnabled 时应用开关：lanlinkSvc 在后面才构造，先挂闭包变量。
+		applyMcpEnabled func(bool)
 		// 受控态机（本机收到远程 input.event 时开浮窗、暂停注入）。
 		svcInputControl *input.Control
 		// controlWM 窗口管理器（application.New 之后才建），浮窗开关回调经它。
@@ -388,6 +390,14 @@ func main() {
 						}
 						return settings.Default().OpPermission
 					},
+					ConfigMode: func() string {
+						if settingsStore != nil {
+							if cur, gerr := settingsStore.Get(); gerr == nil {
+								return cur.ConfigMode
+							}
+						}
+						return settings.Default().ConfigMode
+					},
 					Name:   func() string { return devName },
 					Logger: slog.Default(),
 				}).Register(pserver)
@@ -449,6 +459,10 @@ func main() {
 						if lerr := svcClip.SetLimit(settings.FixedClipboardLimit); lerr != nil {
 							slog.Warn("远程改设置后重置剪贴板条数上限失败", "err", lerr)
 						}
+					}
+					// mcpEnabled 改了立即生效（SetMcpEnabled 会再把值写回设置，幂等）。
+					if applyMcpEnabled != nil {
+						applyMcpEnabled(next.McpEnabled)
 					}
 				},
 				Logger: slog.Default(),
@@ -606,6 +620,15 @@ func main() {
 
 	// 界面门面：直接拿 main 里已经构造好的四层实例（不另开第二份 Store）。
 	lanlinkSvc := services.NewLanlinkService(settingsStore, svcDisc, svcClip, svcSyncer, svcSender, svcPeers)
+	// 远程改了 mcpEnabled 后立即启停 MCP 入口（开关已生效，写回由 SetMcpEnabled 负责）。
+	applyMcpEnabled = func(on bool) {
+		if lanlinkSvc.McpStatus().Enabled == on {
+			return
+		}
+		if merr := lanlinkSvc.SetMcpEnabled(on); merr != nil {
+			slog.Warn("远程改设置后应用 MCP 开关失败", "mcpEnabled", on, "err", merr)
+		}
+	}
 	lanlinkSvc.AttachPairing(svcIdent, svcPairing, svcFallbackNm)
 	if svcLive != nil {
 		lanlinkSvc.AttachLiveness(svcLive.Alive)
@@ -623,8 +646,15 @@ func main() {
 		}
 		return autostart.Disable()
 	})
-	// 初始状态：设置里没单独存 MCP 开关，默认开（回环且只绑 127.0.0.1）。
-	if err := lanlinkSvc.SetMcpEnabled(true); err != nil {
+	// 初始状态读设置里的 mcpEnabled（默认开；回环且只绑 127.0.0.1）。
+	// 读不到设置（文件损坏）时按默认值开，别因此把 MCP 也弄没了。
+	mcpOn := settings.Default().McpEnabled
+	if cur, gerr := settingsStore.Get(); gerr == nil {
+		mcpOn = cur.McpEnabled
+	} else {
+		slog.Warn("读设置失败，MCP 开关按默认值处理", "err", gerr)
+	}
+	if err := lanlinkSvc.SetMcpEnabled(mcpOn); err != nil {
 		slog.Warn("MCP 回环入口未启动（不影响其余功能）", "err", err)
 	}
 

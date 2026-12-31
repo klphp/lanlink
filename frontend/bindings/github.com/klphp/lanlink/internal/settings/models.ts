@@ -49,7 +49,8 @@ export interface Settings {
     "opPermission": string;
 
     /**
-     * ClipboardLimit 剪贴板历史保留条数，正整数。
+     * ClipboardLimit 剪贴板历史保留条数。固定 99（FixedClipboardLimit），
+     * 字段保留只为兼容旧 settings.json：读到别的值按 99 跑并存回旧值不动。
      */
     "clipboardLimit": number;
 
@@ -69,7 +70,8 @@ export interface Settings {
     "screenshotDir": string;
 
     /**
-     * ScreenshotFormat 截屏格式：png（默认）/ jpeg。
+     * ScreenshotFormat 截屏格式。固定 png（FixedScreenshotFormat），
+     * 字段保留只为兼容旧 settings.json：读到别的值按 png 跑并存回旧值不动。
      */
     "screenshotFormat": string;
 
@@ -77,4 +79,10 @@ export interface Settings {
      * AutoStart 开机自启动。
      */
     "autoStart": boolean;
+
+    /**
+     * McpEnabled MCP 回环入口开关（默认开）。和别的设置一样能本机 / 远程改，
+     * 改完落盘，重启后按它决定是否启动 MCP 入口。
+     */
+    "mcpEnabled": boolean;
 }

@@ -92,6 +92,7 @@ func mapSharedError(err error) error {
 		shared.ErrBadPath,
 		shared.ErrBadAccess,
 		shared.ErrBadRequest,
+		shared.ErrConfigNotFollow,
 		pair.ErrPairPermissionDenied,
 		pair.ErrLineTooLarge,
 	}
@@ -185,6 +186,23 @@ func (s *LanlinkService) RemoteDelete(node, dirID, relPath string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), remoteSharedTimeout)
 	defer cancel()
 	if err := client.Remove(ctx, peer, dirID, relPath); err != nil {
+		return mapSharedError(err)
+	}
+	return nil
+}
+
+// RemoteSetSharedDirAccess 改设备 node 上某个已有共享目录的权限档位（ro / rw / modify）。
+// 对方操作权限为禁止回 err.shared.permissionDenied；配置修改权限不是跟随回
+// err.settings.notFollow；目录不在共享列表里回 err.shared.notShared；取值非法回
+// err.shared.badAccess。不增删目录。
+func (s *LanlinkService) RemoteSetSharedDirAccess(node, root, access string) error {
+	peer, client, err := s.sharePeer(node)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), remoteSharedTimeout)
+	defer cancel()
+	if err := client.SetAccess(ctx, peer, root, access); err != nil {
 		return mapSharedError(err)
 	}
 	return nil
