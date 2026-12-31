@@ -77,13 +77,14 @@ const themeOptions: { value: ThemeMode; labelKey: string }[] = [
 //   ① 打开窗口时 URL 带 ?view=settings&remote=<deviceID>
 //   ② mount 后调 RemoteSettingsTarget() 取托盘选中的设备（Go 侧正在加，
 //      bindings 里可能还没有这个函数 —— 所以是可选调用，找不到就跳过）
-//   ③ 本机模式下顶部的「远程设置」下拉，列出已配对设备，点一台进远程模式
+//   ③ 本机模式下顶部内联列出的已配对设备（每 5 秒刷新在线状态），点在线那台进远程模式
 // 窗口已经开着时托盘切设备走 wails 事件 lanlink:remote-settings（data 是 deviceID）。
 const remoteDeviceId = ref("");
 const remoteDeviceName = ref("");
 const remoteDevices = ref<Device[]>([]);
 const remoteDevicesLoading = ref(false);
-const remoteMenuOpen = ref(false);
+/** 第一次拉取是否已经回来过：没回来前显示加载态，不闪「没有设备」 */
+const remoteDevicesLoaded = ref(false);
 const remoteEnterError = ref("");
 const isRemote = computed(() => remoteDeviceId.value !== "");
 
@@ -96,26 +97,36 @@ function enterRemote(id: string, name?: string) {
   if (!target) return;
   remoteDeviceId.value = target;
   remoteDeviceName.value = name || pickDeviceName(target);
-  remoteMenuOpen.value = false;
   remoteEnterError.value = "";
 }
 
 function exitRemote() {
   remoteDeviceId.value = "";
   remoteDeviceName.value = "";
+  // 回到本机模式立刻刷一次设备在线状态，不用等下一轮 5 秒
+  void loadRemoteDevices();
 }
 
 async function loadRemoteDevices() {
+  // 远程模式下不拉设备列表（也没有入口），定时器照跑但直接跳过
+  if (isRemote.value) return;
+  if (remoteDevicesLoading.value) return;
   remoteDevicesLoading.value = true;
   try {
     const list = await LanlinkService.ListDevices();
     remoteDevices.value = (Array.isArray(list) ? list : []).filter((d) => d.paired);
+    remoteDevicesLoaded.value = true;
+    remoteEnterError.value = "";
   } catch (e) {
     remoteEnterError.value = formatError(e);
   } finally {
     remoteDevicesLoading.value = false;
   }
 }
+
+/** 在线状态会变（设备上下线、刚配对完），设置窗口常开着时要自己刷。 */
+const REMOTE_POLL_MS = 5000;
+let remotePollTimer: ReturnType<typeof setInterval> | undefined;
 
 /** 托盘已选中的远程设备：后端是「读后清空」的 pending 语义，取一次少一个。 */
 async function pullRemoteTarget(): Promise<boolean> {
@@ -138,8 +149,9 @@ onMounted(async () => {
   const fromUrl = new URLSearchParams(location.search).get("remote");
   if (fromUrl) enterRemote(fromUrl);
 
-  // ③ 兜底入口的设备列表
+  // ③ 兜底入口的设备列表（进页面拉一次，之后每 5 秒刷新一次在线状态）
   void loadRemoteDevices();
+  remotePollTimer = setInterval(() => void loadRemoteDevices(), REMOTE_POLL_MS);
 
   // ② 托盘指定的目标设备（后端 pending，读后清空）。URL 已经指定时不再取，
   //    免得旧 pending 把刚点开的设备顶掉。
@@ -158,6 +170,10 @@ onMounted(async () => {
 
 onUnmounted(() => {
   offRemoteEvent?.();
+  if (remotePollTimer !== undefined) {
+    clearInterval(remotePollTimer);
+    remotePollTimer = undefined;
+  }
 });
 
 // ── 更新 ──
@@ -270,49 +286,62 @@ async function installUpdate() {
 
     <!-- ── 本机设置 ── -->
     <template v-else>
-      <!-- 远程设置入口（兜底：托盘那条没到位也能进） -->
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="min-w-0 flex-1">
-          <div class="text-sm font-medium">{{ t("settings.remoteSettings.entry") }}</div>
-          <div class="text-xs text-muted-foreground">
-            {{ t("settings.remoteSettings.entryHint") }}
+      <!-- 远程设置入口（兜底：托盘那条没到位也能进）。
+           直接列出已配对设备（每 5 秒刷新一次在线状态）：在线才可点，
+           离线照旧显示但置灰，与托盘口径一致。 -->
+      <div class="space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-medium">{{ t("settings.remoteSettings.entry") }}</div>
+            <div class="text-sm text-muted-foreground">
+              {{ t("settings.remoteSettings.entryHint") }}
+            </div>
           </div>
-        </div>
-        <div class="relative shrink-0">
           <button
             type="button"
             class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
             :disabled="remoteDevicesLoading"
-            @click="remoteMenuOpen = !remoteMenuOpen"
+            @click="loadRemoteDevices()"
           >
-            {{ remoteDevicesLoading ? t("settings.pairing.refreshing") : t("settings.remoteSettings.choose") }}
+            {{ remoteDevicesLoading ? t("settings.pairing.refreshing") : t("settings.remote.refresh") }}
           </button>
-          <div
-            v-if="remoteMenuOpen"
-            class="absolute right-0 z-40 mt-1 max-h-64 w-64 max-w-full overflow-y-auto rounded-md border border-border bg-card p-1 shadow-lg"
+        </div>
+
+        <div
+          v-if="!remoteDevicesLoaded && remoteDevicesLoading"
+          class="text-xs text-muted-foreground"
+        >
+          {{ t("settings.remote.loading") }}
+        </div>
+        <div
+          v-else-if="remoteDevicesLoaded && remoteDevices.length === 0"
+          class="text-xs text-muted-foreground"
+        >
+          {{ t("settings.remote.noDevices") }}
+        </div>
+        <div v-else class="flex flex-wrap gap-2">
+          <button
+            v-for="d in remoteDevices"
+            :key="d.id"
+            type="button"
+            class="flex max-w-full shrink-0 items-center gap-2 rounded-md border border-border px-3 py-1.5 text-xs transition-colors"
+            :class="
+              d.online
+                ? 'hover:bg-accent hover:text-accent-foreground'
+                : 'cursor-not-allowed opacity-50'
+            "
+            :disabled="!d.online"
+            :title="d.online ? undefined : t('settings.remote.offlineHint')"
+            @click="enterRemote(d.id, d.name)"
           >
-            <div
-              v-if="remoteDevices.length === 0"
-              class="px-2 py-1.5 text-xs text-muted-foreground"
+            <span class="min-w-0 max-w-56 truncate">{{ d.name || d.id }}</span>
+            <span
+              class="shrink-0 whitespace-nowrap"
+              :class="d.online ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'"
             >
-              {{ t("settings.remote.noDevices") }}
-            </div>
-            <button
-              v-for="d in remoteDevices"
-              :key="d.id"
-              type="button"
-              class="flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-accent"
-              @click="enterRemote(d.id, d.name)"
-            >
-              <span class="min-w-0 truncate">{{ d.name || d.id }}</span>
-              <span
-                class="shrink-0 whitespace-nowrap text-xs"
-                :class="d.online ? 'text-green-600 dark:text-green-400' : 'text-muted-foreground'"
-              >
-                {{ d.online ? t("settings.pairing.online") : t("settings.pairing.offline") }}
-              </span>
-            </button>
-          </div>
+              {{ d.online ? t("settings.pairing.online") : t("settings.pairing.offline") }}
+            </span>
+          </button>
         </div>
       </div>
       <div

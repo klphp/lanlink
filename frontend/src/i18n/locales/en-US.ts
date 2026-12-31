@@ -104,7 +104,6 @@ export const enUS: Record<string, string> = {
   "settings.remoteSettings.backLocal": "Back to this device",
   "settings.remoteSettings.entry": "Remote settings",
   "settings.remoteSettings.entryHint": "Pick a paired device to change settings on it.",
-  "settings.remoteSettings.choose": "Choose a device",
   "settings.remoteSettings.title": "Settings you can change remotely",
   "settings.remoteSettings.note": "Saving writes to that device; permissions and launch at login can only be changed on it.",
   "settings.remoteSettings.save": "Save to that device",

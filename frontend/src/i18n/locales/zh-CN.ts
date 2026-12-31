@@ -115,7 +115,6 @@ export const zhCN: Record<string, string> = {
   "settings.remoteSettings.backLocal": "返回本机设置",
   "settings.remoteSettings.entry": "远程设置",
   "settings.remoteSettings.entryHint": "选一台已配对的设备，改那台设备上的设置。",
-  "settings.remoteSettings.choose": "选择设备",
   "settings.remoteSettings.title": "可远程修改的设置",
   "settings.remoteSettings.note": "保存后写到那台设备上；权限与开机自启动只能在它本机改。",
   "settings.remoteSettings.save": "保存到那台设备",
