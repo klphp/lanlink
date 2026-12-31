@@ -1,0 +1,245 @@
+package pair
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net"
+	"strconv"
+	"sync"
+	"time"
+)
+
+// liveness.go：已配对设备的主动存活探测（不依赖 mDNS 的兜底）。
+//
+// 背景：mDNS 在部分网络/系统上收不到组播应答（Windows 实测：发现表里永远
+// 只有自己），已配对设备只能以 offline 出现在设备表里。这里定时用
+// peers.json 里记的地址向对端的配对端口发一次 identity 查询（只读，不改
+// 任何一侧的 peers.json），身份校验通过（id 相符 + 公钥与配对记录一致）
+// 后记一条带 TTL 的「可信直连可达」记录：TTL 内视为在线，过期自动失效。
+
+const (
+	// DefaultLivenessTTL 一条探测结果的有效期（过期即变回离线）。
+	DefaultLivenessTTL = 60 * time.Second
+	// DefaultLivenessInterval 两轮探测的间隔。
+	DefaultLivenessInterval = 15 * time.Second
+	// livenessProbeTimeout 单台设备一次探测的超时。
+	livenessProbeTimeout = 5 * time.Second
+)
+
+// liveEntry 一台设备最近一次探测通过的时间与端口。
+type liveEntry struct {
+	at       time.Time
+	pairPort int // 上次探测到的配对端口（下轮优先复用）
+}
+
+// LivenessOptions 构造选项。
+type LivenessOptions struct {
+	// Log 日志（nil 用 slog.Default）。
+	Log *slog.Logger
+	// TTL 探测结果有效期（<=0 用 DefaultLivenessTTL）。
+	TTL time.Duration
+	// Interval Run 的探测间隔（<=0 用 DefaultLivenessInterval）。
+	Interval time.Duration
+	// Now 时钟（测试可注入；nil 用 time.Now）。
+	Now func() time.Time
+	// PairPortOf 取某台设备当前的配对端口（0 = 不知道，退回上次探测值或默认端口）。
+	PairPortOf func(id string) int
+	// OpPerm 本机操作权限取值；返回 "deny" 时整轮不探测、也不改任何状态。
+	OpPerm func() string
+	// SkipProbe 返回 true 表示这台不用探（例如发现层已经判它在线）；nil 不跳过。
+	SkipProbe func(id string) bool
+}
+
+// Liveness 已配对设备的主动存活表（带 TTL）。
+type Liveness struct {
+	ident      *Identity
+	peers      *Peers
+	log        *slog.Logger
+	ttl        time.Duration
+	interval   time.Duration
+	now        func() time.Time
+	pairPortOf func(id string) int
+	opPerm     func() string
+	skipProbe  func(id string) bool
+
+	mu    sync.Mutex
+	alive map[string]liveEntry
+	busy  map[string]bool
+}
+
+// NewLiveness 构造存活探测表。ident / peers 可为 nil（对应能力不可用，方法为空操作）。
+func NewLiveness(ident *Identity, peers *Peers, opts LivenessOptions) *Liveness {
+	l := &Liveness{
+		ident:      ident,
+		peers:      peers,
+		log:        opts.Log,
+		ttl:        opts.TTL,
+		interval:   opts.Interval,
+		now:        opts.Now,
+		pairPortOf: opts.PairPortOf,
+		opPerm:     opts.OpPerm,
+		skipProbe:  opts.SkipProbe,
+		alive:      map[string]liveEntry{},
+		busy:       map[string]bool{},
+	}
+	if l.log == nil {
+		l.log = slog.Default()
+	}
+	if l.ttl <= 0 {
+		l.ttl = DefaultLivenessTTL
+	}
+	if l.interval <= 0 {
+		l.interval = DefaultLivenessInterval
+	}
+	if l.now == nil {
+		l.now = time.Now
+	}
+	return l
+}
+
+// Alive 某台设备是否在 TTL 内探测通过（即「可信直连可达」）。
+func (l *Liveness) Alive(id string) bool {
+	if l == nil || id == "" {
+		return false
+	}
+	if l.ident != nil && id == l.ident.ID {
+		return false
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.alive[id]
+	if !ok {
+		return false
+	}
+	// TTL 一过即失效：这里不删记录（下次探测还会用它的 pairPort），只判过期。
+	return l.now().Sub(e.at) < l.ttl
+}
+
+// Run 周期探测（阻塞，直到 ctx 结束）；启动后先探一轮，不等第一个 tick。
+func (l *Liveness) Run(ctx context.Context) {
+	if l == nil {
+		return
+	}
+	l.Probe(ctx)
+	t := time.NewTicker(l.interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			l.Probe(ctx)
+		}
+	}
+}
+
+// Probe 跑一轮探测：对 peers.json 里每条尚未在 TTL 内可达的记录发一次 identity
+// 查询。本机操作权限为「禁止」时直接返回（不探测、不改任何状态）。
+func (l *Liveness) Probe(ctx context.Context) {
+	if l == nil || l.ident == nil || l.peers == nil {
+		return
+	}
+	if l.opPerm != nil && l.opPerm() == "deny" {
+		return
+	}
+	for _, p := range l.peers.List() {
+		if ctx.Err() != nil {
+			return
+		}
+		if p.ID == "" || p.ID == l.ident.ID {
+			continue
+		}
+		if l.Alive(p.ID) {
+			continue
+		}
+		if l.skipProbe != nil && l.skipProbe(p.ID) {
+			continue
+		}
+		l.probeOne(ctx, p)
+	}
+}
+
+// probeOne 对一台已配对设备做一次探测。
+func (l *Liveness) probeOne(ctx context.Context, p Peer) {
+	host, port, ok := l.target(p)
+	if !ok {
+		return
+	}
+	l.mu.Lock()
+	if l.busy[p.ID] {
+		l.mu.Unlock()
+		return
+	}
+	l.busy[p.ID] = true
+	_, wasAlive := l.alive[p.ID]
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		delete(l.busy, p.ID)
+		l.mu.Unlock()
+	}()
+
+	target := net.JoinHostPort(host, strconv.Itoa(port))
+	pctx, cancel := context.WithTimeout(ctx, livenessProbeTimeout)
+	defer cancel()
+	res, err := Identify(pctx, target, p.ID, l.ident)
+	if err != nil {
+		l.drop(p.ID, wasAlive, host, port, err)
+		return
+	}
+	// 已配对设备走公钥锚：应答里的公钥必须与 peers.json 里记的一致，
+	// 否则视为冒名，不算可达（口径与 Verifier 一致）。
+	want, kerr := p.Key()
+	if kerr != nil || encodePub(want) != res.PubKey {
+		l.drop(p.ID, wasAlive, host, port, errors.New("公钥与配对记录不一致（疑似冒充）"))
+		return
+	}
+	pp := res.PairPort
+	if pp <= 0 {
+		pp = port
+	}
+	l.mu.Lock()
+	l.alive[p.ID] = liveEntry{at: l.now(), pairPort: pp}
+	l.mu.Unlock()
+	l.log.Info("已配对设备探测通过", "peer", p.Name, "peerID", p.ID,
+		"addr", host, "pairPort", pp, "ttl", l.ttl.String())
+}
+
+// drop 探测失败：清掉可达记录；原本可达时留一行 warn。
+func (l *Liveness) drop(id string, wasAlive bool, host string, port int, err error) {
+	l.mu.Lock()
+	delete(l.alive, id)
+	l.mu.Unlock()
+	if wasAlive {
+		l.log.Warn("已配对设备探测失败，标为离线", "peerID", id, "addr", host, "pairPort", port, "err", err)
+		return
+	}
+	l.log.Debug("已配对设备探测未通", "peerID", id, "addr", host, "pairPort", port, "err", err)
+}
+
+// target 算出探测目标地址（host + 配对端口）。主机取 ResolveTrustAddr 的口径
+// （发现层优先、其次 peers.json 的地址）；端口优先用发现层给的实际端口，
+// 其次上次探测学到的端口，最后退回默认配对端口。
+func (l *Liveness) target(p Peer) (host string, port int, ok bool) {
+	raw := ResolveTrustAddr(p)
+	if raw == "" {
+		return "", 0, false
+	}
+	h, _, err := net.SplitHostPort(raw)
+	if err != nil || h == "" {
+		return "", 0, false
+	}
+	if l.pairPortOf != nil {
+		if pp := l.pairPortOf(p.ID); pp > 0 {
+			return h, pp, true
+		}
+	}
+	l.mu.Lock()
+	last := l.alive[p.ID].pairPort
+	l.mu.Unlock()
+	if last > 0 {
+		return h, last, true
+	}
+	return h, DefaultPairingPort, true
+}

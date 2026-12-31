@@ -40,7 +40,9 @@ type Service struct {
 	NewCaller func(peer pair.Peer) Caller
 	// Lookup 可选的在线状态查询（discovery 的设备表）；nil 时在线状态按 false 报。
 	Lookup func(id string) (addr string, online bool)
-
+	// Probe 可选的主动存活兜底（pair.Liveness.Alive）：mDNS 收不到应答时，
+	// 已配对设备仍可能由直连探测判为可达。nil 时不启用。
+	Probe func(id string) bool
 	// ── 第三批工具复用的已有后端（nil 时相关工具返回不可用错误，不静默）──
 	// Shot 本机截屏服务（screenshot.list / screenshot.capture / permission.status）。
 	Shot *screenshot.Service
@@ -229,6 +231,14 @@ func (s *Service) NodeList(ctx context.Context) NodeListOut {
 						info.Addr = addr
 					}
 					info.Online = online
+				}
+			}
+			// mDNS 收不到应答时的兜底：已配对设备直连探测通过（TTL 内）
+			// 也算在线，地址用配对记录里记的那个（上一轮探测学到的端口）。
+			if !info.Online && s.Probe != nil && s.Probe(p.ID) {
+				info.Online = true
+				if info.Addr == "" {
+					info.Addr = p.Addr
 				}
 			}
 			out.Nodes = append(out.Nodes, info)
