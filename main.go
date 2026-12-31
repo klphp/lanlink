@@ -213,6 +213,21 @@ func main() {
 					cancelSub := disc.Subscribe(consider)
 					defer cancelSub()
 					go consider(disc.List())
+					// 定时重扫设备表：发现表没变化时不会再有回调，第一次握手失败
+					// （比如对方那一刻还没起好配对端口、或还在跑旧版本）之后就一直
+					// 不会重试。每 20 秒补扫一次，Consider 自己按 15 秒节流。
+					go func() {
+						t := time.NewTicker(20 * time.Second)
+						defer t.Stop()
+						for {
+							select {
+							case <-discCtx.Done():
+								return
+							case <-t.C:
+								consider(disc.List())
+							}
+						}
+					}()
 				}
 			}
 
