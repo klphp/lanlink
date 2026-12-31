@@ -1,8 +1,10 @@
 // Package mount 把「对方设备的某个共享目录」经本机回环 WebDAV 服务挂到 Finder 能看到的挂载点。
 //
-// 结构：本机起 127.0.0.1:0 的 HTTP 服务，路径前缀是 crypto/rand 生成的 token，
-// 走 Basic 认证（用户名 / 密码同样随机），Handler 是 golang.org/x/net/webdav，
-// 数据来自 webdavfs（经可信通道调对方 share.*）。不新开对外端口，也不落中间文件。
+// 结构：本机起 127.0.0.1:0 的 HTTP 服务，路径前缀是 crypto/rand 生成的 128 位 token，
+// Handler 是 golang.org/x/net/webdav，数据来自 webdavfs（经可信通道调对方 share.*）。
+// 鉴权只靠「随机 token 路径 + 只监听 127.0.0.1」：不走 Basic 认证，因为 macOS 的
+// /sbin/mount_webdav 不接受带 user:pass@ 的 URL（直接 EINVAL，退出码 22），而
+// 非交互挂载又没有别的传凭证方式。不新开对外端口，也不落中间文件。
 //
 // 挂载点：<dataDir>/mounts/<设备ID>/<目录 hash>，用 /sbin/mount_webdav <url> <mountpoint> 挂上，
 // 成功后 open 该挂载点。同一 (设备, 目录) 已挂载就直接 open，不重复挂。
@@ -11,7 +13,6 @@ package mount
 import (
 	"crypto/rand"
 	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -199,7 +200,7 @@ func (m *Manager) reopen(info MountInfo) (MountInfo, error) {
 // mountNew 真正起服务 + mount_webdav 挂载那一段（只在 Open 抢到 key 时调用一次）。
 func (m *Manager) mountNew(deviceID, dir, k string, opts FileSystemOptions) (MountInfo, error) {
 	fs := webdavfs.New(opts.Remote, opts.Access)
-	token, user, pass, err := randomToken()
+	token, err := randomToken()
 	if err != nil {
 		return MountInfo{}, fmt.Errorf("生成挂载凭证失败：%w", err)
 	}
@@ -209,7 +210,8 @@ func (m *Manager) mountNew(deviceID, dir, k string, opts FileSystemOptions) (Mou
 		Prefix:     "/" + token,
 	}
 	mux := http.NewServeMux()
-	mux.Handle("/"+token+"/", basicAuth(webdavfs.WithAllow(h, fs.AllowedMethods()), user, pass))
+	// 除 token 前缀外的一切路径都落到 ServeMux 的 404（没有别的路由）。
+	mux.Handle("/"+token+"/", webdavfs.WithAllow(h, fs.AllowedMethods()))
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -239,9 +241,9 @@ func (m *Manager) mountNew(deviceID, dir, k string, opts FileSystemOptions) (Mou
 			return MountInfo{}, fmt.Errorf("清理旧挂载点失败：%w", err)
 		}
 	}
-	// 认证信息写进 URL：mount_webdav 支持 http://user:pass@host/ 这种写法。
-	authedURL := "http://" + user + ":" + pass + "@" + strings.TrimPrefix(url, "http://")
-	if out, err := exec.Command(m.mountCmd, authedURL, mp).CombinedOutput(); err != nil {
+	// URL 里不带 userinfo：macOS 的 mount_webdav 对 http://user:pass@host/ 直接
+	// 回 EINVAL（退出码 22），凭证只能靠路径里的随机 token。
+	if out, err := exec.Command(m.mountCmd, url, mp).CombinedOutput(); err != nil {
 		cleanup()
 		return MountInfo{}, fmt.Errorf("mount_webdav 失败：%v（%s）", err, strings.TrimSpace(string(out)))
 	}
@@ -364,35 +366,13 @@ func (m *Manager) Count() int {
 	return len(m.byKey)
 }
 
-// basicAuth 校验随机用户名 / 密码（常数时间比较）。
-func basicAuth(next http.Handler, user, pass string) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		u, p, ok := r.BasicAuth()
-		if !ok ||
-			subtle.ConstantTimeCompare([]byte(u), []byte(user)) != 1 ||
-			subtle.ConstantTimeCompare([]byte(p), []byte(pass)) != 1 {
-			w.Header().Set("WWW-Authenticate", `Basic realm="LanLink"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// randomToken 生成 URL 前缀 token + Basic 用户名 / 密码（都随机）。
-func randomToken() (token, user, pass string, err error) {
+// randomToken 生成 URL 前缀 token（128 位随机，32 位 hex）——本机挂载服务的唯一凭证。
+func randomToken() (token string, err error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		return "", "", "", err
+		return "", err
 	}
-	token = hex.EncodeToString(b[:])
-	var c [8]byte
-	if _, err := rand.Read(c[:]); err != nil {
-		return "", "", "", err
-	}
-	user = "lanlink-" + hex.EncodeToString(c[:4])
-	pass = hex.EncodeToString(c[:])
-	return token, user, pass, nil
+	return hex.EncodeToString(b[:]), nil
 }
 
 func defaultOpen(path string) error {

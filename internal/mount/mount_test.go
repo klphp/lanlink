@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -263,4 +264,64 @@ func TestOpenConcurrentSameKeyMountsOnce(t *testing.T) {
 	if gotOpened != n {
 		t.Fatalf("每个调用都应打开一次挂载点，应 %d 次，得到 %d", n, gotOpened)
 	}
+}
+
+// 挂载 URL 不能带 userinfo：macOS 的 /sbin/mount_webdav 对 http://user:pass@host/
+// 直接回 EINVAL（退出码 22），凭证只能靠路径里的随机 token。
+func TestMountURLHasNoUserinfoAndTokenPathIsOnlyCredential(t *testing.T) {
+	if !Supported() {
+		t.Skip("只在 macOS 跑真 mount_webdav")
+	}
+	m := New(t.TempDir())
+	mountCmd, _ := fakeScript(t, "mount")
+	umountCmd, _ := fakeScript(t, "umount")
+	m.mountCmd, m.umountCmd = mountCmd, umountCmd
+	m.openCmd = func(string) error { return nil }
+
+	info, err := m.Open("dev1", "~/LanLink", FileSystemOptions{Remote: fakeRemote{}, Access: "rw"})
+	if err != nil {
+		t.Fatalf("Open 失败：%v", err)
+	}
+	if strings.Contains(info.URL, "@") {
+		t.Fatalf("挂载 URL 不能带 userinfo（@），得到 %q", info.URL)
+	}
+	if !strings.HasPrefix(info.URL, "http://127.0.0.1:") {
+		t.Fatalf("挂载 URL 应是本机回环地址，得到 %q", info.URL)
+	}
+
+	// 带 token 的路径、不带任何 Authorization 头：能通（PROPFIND 目录回 207）。
+	req, err := http.NewRequest("PROPFIND", info.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Depth", "1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("请求本机挂载服务失败：%v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMultiStatus {
+		t.Fatalf("带 token 路径且无 Authorization 头应 207，得到 %d", resp.StatusCode)
+	}
+	if got := req.Header.Get("Authorization"); got != "" {
+		t.Fatalf("测试请求不应带 Authorization 头，得到 %q", got)
+	}
+
+	// 不带 token 的路径一律 404。
+	base := info.URL[:strings.LastIndex(strings.TrimSuffix(info.URL, "/"), "/")]
+	for _, p := range []string{base + "/", base + "/other/", base + "/" + "0"} {
+		r2, err := http.NewRequest("PROPFIND", p, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp2, err := http.DefaultClient.Do(r2)
+		if err != nil {
+			t.Fatalf("请求 %s 失败：%v", p, err)
+		}
+		resp2.Body.Close()
+		if resp2.StatusCode != http.StatusNotFound {
+			t.Fatalf("不带 token 的路径 %s 应 404，得到 %d", p, resp2.StatusCode)
+		}
+	}
+	m.Close()
 }
