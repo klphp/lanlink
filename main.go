@@ -101,6 +101,8 @@ func main() {
 		svcSyncer *clipboard.Syncer
 		svcPeers  *pair.Peers
 		svcSender *transfer.Sender
+		// 已配对设备的主动存活兜底（mDNS 收不到应答时判定在线，带 TTL）。
+		svcLive *pair.Liveness
 		// 配对（一次性文本码）：本机身份、配对服务端、回退显示名。
 		svcIdent      *pair.Identity
 		svcPairing    *pair.Pairing
@@ -227,6 +229,26 @@ func main() {
 			pair.SetDiscoveryResolver(verifier.Lookup)
 			svcPeers = pstore
 			svcIdent = ident
+			// 主动存活兜底：mDNS 收不到应答时（Windows 实测），已配对设备
+			// 靠 peers.json 里记的地址 + 配对端口直连 identify 判定可达（带 TTL）。
+			svcLive = pair.NewLiveness(ident, pstore, pair.LivenessOptions{
+				Log:        slog.Default(),
+				PairPortOf: verifier.PairPort,
+				// 发现层已经判它在线就不用再探（探测只补「发现表里没有 / 已离线」的洞）。
+				SkipProbe: func(id string) bool {
+					p, ok := disc.Get(id)
+					return ok && p.Online
+				},
+				OpPerm: func() string {
+					if settingsStore != nil {
+						if cur, gerr := settingsStore.Get(); gerr == nil {
+							return cur.OpPermission
+						}
+					}
+					return settings.Default().OpPermission
+				},
+			})
+			go svcLive.Run(discCtx)
 			svcFallbackNm = devName
 			svcTrustPort = pserver.Port()
 			// 配对服务端（一次性文本码）：独立端口，起不来只影响配对码，
@@ -525,6 +547,9 @@ func main() {
 			return "", false
 		}
 	}
+	if svcLive != nil {
+		mcpSvc.Probe = svcLive.Alive
+	}
 	// MCP 回环入口改成按开关启停：界面能关掉它，关掉时不监听。
 	// 这里只给出启停实现，真正启动在下面 SetMcpEnabled(true) 处（初始值看设置）。
 	var mcpHTTPRef atomic.Pointer[mcp.HTTPServer]
@@ -587,6 +612,9 @@ func main() {
 	// 界面门面：直接拿 main 里已经构造好的四层实例（不另开第二份 Store）。
 	lanlinkSvc := services.NewLanlinkService(settingsStore, svcDisc, svcClip, svcSyncer, svcSender, svcPeers)
 	lanlinkSvc.AttachPairing(svcIdent, svcPairing, svcFallbackNm)
+	if svcLive != nil {
+		lanlinkSvc.AttachLiveness(svcLive.Alive)
+	}
 	lanlinkSvc.SetTrustPort(svcTrustPort)
 	lanlinkSvc.AttachScreenshot(svcShot, svcRemoteCli)
 	lanlinkSvc.AttachInput(svcInputCli)

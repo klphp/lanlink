@@ -112,6 +112,18 @@ type LanlinkService struct {
 
 	// remoteTarget 托盘「远程设置」选中的目标设备（前端 mount/收到事件时取走）。
 	remoteTarget remoteTargetState
+
+	// live 已配对设备的主动存活兜底（main 构造后 AttachLiveness 挂上 pair.Liveness.Alive）。
+	// mDNS 收不到应答时（Windows 实测），已配对设备靠它仍能显示在线；nil 时不启用。
+	live func(id string) bool
+}
+
+// AttachLiveness 挂上主动存活探测（已配对设备直连 identify 通过、且未过 TTL）。
+func (s *LanlinkService) AttachLiveness(fn func(id string) bool) {
+	if s == nil {
+		return
+	}
+	s.live = fn
 }
 
 // AttachAutoStart 挂上开机自启动的注册 / 卸载回调（main 构造后调用）。
@@ -410,11 +422,16 @@ func (s *LanlinkService) ListDevices() []Device {
 		}()
 		for _, p := range s.disc.List() {
 			seen[p.ID] = true
+			online := p.Online
+			if !online && s.live != nil && s.live(p.ID) {
+				// mDNS 条目还在但已判离线，而直连探测（TTL 内）通过：按在线报。
+				online = true
+			}
 			out = append(out, Device{
 				ID:       p.ID,
 				Name:     p.Name,
 				Addr:     discoveryAddr(p),
-				Online:   p.Online,
+				Online:   online,
 				Paired:   s.peers != nil && s.peers.IsPaired(p.ID),
 				LastSeen: p.LastSeen,
 			})
@@ -429,7 +446,7 @@ func (s *LanlinkService) ListDevices() []Device {
 				ID:     p.ID,
 				Name:   p.Name,
 				Addr:   p.Addr,
-				Online: false,
+				Online: s.live != nil && s.live(p.ID),
 				Paired: true,
 			})
 		}
