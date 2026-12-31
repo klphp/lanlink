@@ -71,6 +71,10 @@ type pairingResponse struct {
 	PubKey string `json:"pubKey,omitempty"`
 	// TrustPort 应答方可信通道的实际监听端口。
 	TrustPort int `json:"trustPort,omitempty"`
+	// PairPort 应答方配对端口的实际监听端口（identify 用）。
+	PairPort int `json:"pairPort,omitempty"`
+	// Ver 协议版本（identify 用）。
+	Ver string `json:"ver,omitempty"`
 }
 
 // PairingOptions 构造选项。
@@ -250,6 +254,11 @@ func (p *Pairing) serveConn(raw net.Conn) {
 	if err := dec.Decode(&req); err != nil {
 		p.logger.Warn("配对请求不是合法 JSON", "err", err)
 		p.writeResp(tc, pairingResponse{Code: ErrBadCode.Error(), Error: "invalid json"})
+		return
+	}
+	if req.Op == OpIdentify {
+		// 身份查询：只读，不改 peers.json，也不需要配对码。
+		p.writeResp(tc, p.identifyResponse())
 		return
 	}
 	if req.Op != "pair" && req.Op != OpTrust {

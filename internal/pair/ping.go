@@ -28,31 +28,25 @@ const DefaultPort = 47531
 // PortFallbackSpan 从首选端口起最多尝试多少个端口（含首选）。
 const PortFallbackSpan = 20
 
-// listenWithFallback 从 preferred 起依次尝试绑定，返回第一个成功的监听器与
-// 实际端口。preferred<=0 直接交给系统分配。候选用完仍失败时再交给系统分配；
-// 连系统分配也失败才返回错误（附首个错误说明原因）。
+// listenWithFallback 先试 preferred（>0 时）；绑不上或 preferred<=0 时直接让
+// 系统分配端口（:0），不再逐个向后扫 —— 首选端口落在系统保留段时，向后扫
+// 只会把同一段保留端口白试一遍。监听地址用 ":端口"（0.0.0.0 全接口），与
+// 可用性判定同一口径；实际端口一律以 listener 返回的为准。
 func listenWithFallback(preferred int) (net.Listener, int, error) {
-	if preferred <= 0 {
-		ln, err := net.Listen("tcp", ":0")
-		if err != nil {
-			return nil, 0, err
-		}
-		return ln, listenerPort(ln), nil
-	}
 	var firstErr error
-	for i := 0; i < PortFallbackSpan; i++ {
-		p := preferred + i
-		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", p))
+	if preferred > 0 {
+		ln, err := net.Listen("tcp", fmt.Sprintf(":%d", preferred))
 		if err == nil {
-			return ln, p, nil
+			return ln, listenerPort(ln), nil
 		}
-		if firstErr == nil {
-			firstErr = err
-		}
+		firstErr = err
 	}
 	ln, err := net.Listen("tcp", ":0")
 	if err != nil {
-		return nil, 0, fmt.Errorf("端口 %d 起 %d 个候选都监听失败（首个错误：%v）", preferred, PortFallbackSpan, firstErr)
+		if firstErr != nil {
+			return nil, 0, fmt.Errorf("首选端口 %d 监听失败（%v），系统分配也失败：%w", preferred, firstErr, err)
+		}
+		return nil, 0, err
 	}
 	return ln, listenerPort(ln), nil
 }
