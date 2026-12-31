@@ -117,6 +117,13 @@ export function ClearClipboard(): $CancellablePromise<void> {
 }
 
 /**
+ * ControlState 当前控制态快照。
+ */
+export function ControlState(): $CancellablePromise<$models.ControlState> {
+    return $Call.ByID(3871951554);
+}
+
+/**
  * GetSettings 读本机设置（走 settings.Store，文件坏了由它报错，不重置）。
  */
 export function GetSettings(): $CancellablePromise<settings$0.Settings> {
@@ -168,6 +175,17 @@ export function MyDevice(): $CancellablePromise<$models.MyDevice> {
 }
 
 /**
+ * OnControlEnd 挂上「控制自己中止」的回调（main 用它刷新托盘）。
+ * 
+ * 口径：只有采集协程自己退出（连续发送失败、采样器报错）才回调；
+ * 用户点「关闭」或切设备走 StopControl/StartControl，代次已变，不回调 ——
+ * 那种情况托盘本来就自己刷了，而且不能把用户主动停止显示成一次失败。
+ */
+export function OnControlEnd(fn: any): $CancellablePromise<void> {
+    return $Call.ByID(3386168523, fn);
+}
+
+/**
  * PairWith 用对方的配对码 + 设备 ID（来自 discovery）发起配对。
  * 
  * 地址取发现层看到的那台设备（host 部分，端口固定走配对端口）；设备 ID 找不到
@@ -196,8 +214,10 @@ export function PickScreenshotDir(): $CancellablePromise<string> {
 /**
  * PickSendFiles 弹出多选文件框，返回选中的文件绝对路径列表。
  * 
- * 用户取消返回 (nil, nil)。托盘菜单（accessory 形态）里弹对话框必须挂到当前
- * 窗口（AttachToWindow），否则不前置 —— 与 pickDirectory 同一处理。
+ * 用户取消返回 (nil, nil)。托盘菜单（accessory 形态）里弹对话框必须挂到宿主
+ * 窗口（AttachToWindow），否则不前置。宿主窗口由托盘回调先经
+ * resolveHostWindow 取好、用 SetSendFilesHost 写进来（见 sendfiles.go）；
+ * 没写就用当前窗口兜底。
  */
 export function PickSendFiles(): $CancellablePromise<string[] | null> {
     return $Call.ByID(1612890326);
@@ -369,11 +389,29 @@ export function SetTrustPort(port: number): $CancellablePromise<void> {
 }
 
 /**
+ * StartControl 开始控制 deviceID：采集本机键鼠并发 input.event。
+ * 
+ * mode 取托盘文案（键盘控制 / 鼠标控制 / 键鼠控制）或 keyboard / mouse / both。
+ * 未配对返回 err.pair.notPaired；本机没有「辅助功能」授权时返回
+ * err.input.permissionDenied 加指引（不静默什么都不发）。
+ */
+export function StartControl(deviceID: string, mode: string): $CancellablePromise<void> {
+    return $Call.ByID(4187498117, deviceID, mode);
+}
+
+/**
  * StartPairing 生成并返回本机的一次性配对码（6 位数字，默认 5 分钟有效）。
  * 第二次调用会作废上一个码。返回的 expiresAt 是 RFC3339（UTC）。
  */
 export function StartPairing(): $CancellablePromise<[string, string]> {
     return $Call.ByID(4005237524);
+}
+
+/**
+ * StopControl 停止本机的键鼠控制（没在控制时是空操作）。
+ */
+export function StopControl(): $CancellablePromise<void> {
+    return $Call.ByID(1783671961);
 }
 
 /**

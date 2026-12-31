@@ -41,6 +41,16 @@ export interface ChatResult {
 }
 
 /**
+ * ControlState 本机键鼠控制态（托盘 / 前端读取）。
+ */
+export interface ControlState {
+    "active": boolean;
+    "deviceId"?: string;
+    "mode"?: string;
+    "lastError"?: string;
+}
+
+/**
  * Device 界面看的一台设备：发现层的在线状态 + 配对记录的状态合并成一条。
  */
 export interface Device {

@@ -20,6 +20,7 @@ export type {
     AISettings,
     ChatInput,
     ChatResult,
+    ControlState,
     Device,
     Display,
     I18nInfo,
