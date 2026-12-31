@@ -198,6 +198,8 @@ export const zhCN: Record<string, string> = {
   "err.settings.unavailable": "本机设置暂时读不到，稍后再试。",
   "err.settings.readFailed": "读本机设置失败，设置文件可能损坏了。",
   "err.settings.updateFailed": "保存本机设置失败。",
+  "err.settings.remoteDenied": "这台设备的操作权限是「禁止」，远程读写它的设置被拒绝了。",
+  "err.settings.notFollow": "这台设备的配置修改权限是「自主」，不接受远程改它的设置。",
   "err.autostart.unsupported": "当前平台不支持开机自启动。",
   "err.autostart.enableFailed": "开机自启动没能打开，系统那边拒绝了。",
   "err.autostart.disableFailed": "开机自启动没能关掉，系统那边拒绝了。",
