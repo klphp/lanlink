@@ -27,11 +27,16 @@ const (
 	livenessProbeTimeout = 5 * time.Second
 )
 
-// liveEntry 一台设备最近一次探测通过的时间与端口。
+// liveEntry 一台设备最近一次探测通过的时间与学到的配对端口。
+// 两个字段语义独立：at 只看「最近一次成功」的时刻（Alive 的 TTL 判据），
+// 探测失败只清 at、保留 pairPort，这样对端临时不在线后还能用学到的端口重试。
 type liveEntry struct {
 	at       time.Time
-	pairPort int // 上次探测到的配对端口（下轮优先复用）
+	pairPort int // 上次探测成功学到的配对端口（失败不丢，下轮复用）
 }
+
+// identifyFunc 向某地址发一次身份查询（默认 Identify；测试可注入计数桩）。
+type identifyFunc func(ctx context.Context, addr, wantID string, ident *Identity) (IdentifyResult, error)
 
 // LivenessOptions 构造选项。
 type LivenessOptions struct {
@@ -43,7 +48,7 @@ type LivenessOptions struct {
 	Interval time.Duration
 	// Now 时钟（测试可注入；nil 用 time.Now）。
 	Now func() time.Time
-	// PairPortOf 取某台设备当前的配对端口（0 = 不知道，退回上次探测值或默认端口）。
+	// PairPortOf 取某台设备当前的配对端口（0 = 不知道，不再退回默认端口）。
 	PairPortOf func(id string) int
 	// OpPerm 本机操作权限取值；返回 "deny" 时整轮不探测、也不改任何状态。
 	OpPerm func() string
@@ -62,6 +67,7 @@ type Liveness struct {
 	pairPortOf func(id string) int
 	opPerm     func() string
 	skipProbe  func(id string) bool
+	identify   identifyFunc
 
 	mu    sync.Mutex
 	alive map[string]liveEntry
@@ -80,6 +86,7 @@ func NewLiveness(ident *Identity, peers *Peers, opts LivenessOptions) *Liveness 
 		pairPortOf: opts.PairPortOf,
 		opPerm:     opts.OpPerm,
 		skipProbe:  opts.SkipProbe,
+		identify:   Identify,
 		alive:      map[string]liveEntry{},
 		busy:       map[string]bool{},
 	}
@@ -166,13 +173,13 @@ func (l *Liveness) probeOne(ctx context.Context, p Peer) {
 	if !ok {
 		return
 	}
+	wasAlive := l.Alive(p.ID)
 	l.mu.Lock()
 	if l.busy[p.ID] {
 		l.mu.Unlock()
 		return
 	}
 	l.busy[p.ID] = true
-	_, wasAlive := l.alive[p.ID]
 	l.mu.Unlock()
 	defer func() {
 		l.mu.Lock()
@@ -183,7 +190,7 @@ func (l *Liveness) probeOne(ctx context.Context, p Peer) {
 	target := net.JoinHostPort(host, strconv.Itoa(port))
 	pctx, cancel := context.WithTimeout(ctx, livenessProbeTimeout)
 	defer cancel()
-	res, err := Identify(pctx, target, p.ID, l.ident)
+	res, err := l.identify(pctx, target, p.ID, l.ident)
 	if err != nil {
 		l.drop(p.ID, wasAlive, host, port, err)
 		return
@@ -206,10 +213,14 @@ func (l *Liveness) probeOne(ctx context.Context, p Peer) {
 		"addr", host, "pairPort", pp, "ttl", l.ttl.String())
 }
 
-// drop 探测失败：清掉可达记录；原本可达时留一行 warn。
+// drop 探测失败：只清「最近成功时间」（Alive 因此变 false），保留学到的
+// pairPort 供下轮用同一端口重试；原本可达时留一行 warn。
 func (l *Liveness) drop(id string, wasAlive bool, host string, port int, err error) {
 	l.mu.Lock()
-	delete(l.alive, id)
+	if e, ok := l.alive[id]; ok {
+		e.at = time.Time{}
+		l.alive[id] = e
+	}
 	l.mu.Unlock()
 	if wasAlive {
 		l.log.Warn("已配对设备探测失败，标为离线", "peerID", id, "addr", host, "pairPort", port, "err", err)
@@ -219,8 +230,13 @@ func (l *Liveness) drop(id string, wasAlive bool, host string, port int, err err
 }
 
 // target 算出探测目标地址（host + 配对端口）。主机取 ResolveTrustAddr 的口径
-// （发现层优先、其次 peers.json 的地址）；端口优先用发现层给的实际端口，
-// 其次上次探测学到的端口，最后退回默认配对端口。
+// （发现层优先、其次 peers.json 的地址）；配对端口只认三处来源，依次：
+//  1. 发现层给的实际配对端口；
+//  2. peers.json 该条记录存下的配对端口（配对/自动信任时对端告诉我们的）；
+//  3. 上次探测成功学到的配对端口。
+//
+// 三处都没有就返回 ok=false（这台本轮不探）——绝不猜默认端口：mDNS 不通的
+// 现场恰恰没有发现条目，对端端口不是默认值时猜错就永远探不到、也学不到。
 func (l *Liveness) target(p Peer) (host string, port int, ok bool) {
 	raw := ResolveTrustAddr(p)
 	if raw == "" {
@@ -235,11 +251,14 @@ func (l *Liveness) target(p Peer) (host string, port int, ok bool) {
 			return h, pp, true
 		}
 	}
+	if p.PairPort > 0 {
+		return h, p.PairPort, true
+	}
 	l.mu.Lock()
 	last := l.alive[p.ID].pairPort
 	l.mu.Unlock()
 	if last > 0 {
 		return h, last, true
 	}
-	return h, DefaultPairingPort, true
+	return "", 0, false
 }

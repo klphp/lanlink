@@ -28,6 +28,9 @@ type Peer struct {
 	PairedAt time.Time `json:"pairedAt"`
 	// Source 这条记录怎么来的：manual（配对码）或 auto（自动信任）；旧文件没有该字段，读出为空按 manual 算。
 	Source string `json:"source,omitempty"`
+	// PairPort 对方配对端口的实际监听端口（配对/自动信任时对端告诉我们的）。
+	// 旧文件没有该字段，读出为 0 按「不知道」处理（存活探测据此不猜默认端口）。
+	PairPort int `json:"pairPort,omitempty"`
 }
 
 // Key 解出配对记录里的公钥字节。
@@ -200,6 +203,10 @@ func (p *Peers) Trust(peer Peer) (added bool, err error) {
 		}
 		if peer.Addr == "" {
 			peer.Addr = old.Addr
+		}
+		// 自动信任刷新不带配对端口（0）时保留上次记下的值，别把端口抹掉。
+		if peer.PairPort <= 0 {
+			peer.PairPort = old.PairPort
 		}
 		peer.PairedAt = old.PairedAt
 		if peer.Source == "" {
