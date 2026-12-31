@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hashicorp/mdns"
@@ -44,10 +45,10 @@ const (
 
 // Advertisement 本机对外广播的内容。
 type Advertisement struct {
-	ID       string // 设备唯一 ID
-	Name     string // 设备显示名
-	Version  string // 协议版本，空则用 ProtocolVersion
-	Port     int    // 服务端口（可信通道实际监听端口）；0 表示端口还没定，不广播
+	ID      string // 设备唯一 ID
+	Name    string // 设备显示名
+	Version string // 协议版本，空则用 ProtocolVersion
+	Port    int    // 服务端口（可信通道实际监听端口）；0 表示端口还没定，不广播
 	// PairPort 配对端口（配对码服务实际监听端口）；0 表示不广播（对端退回默认端口）
 	PairPort int
 	Instance string // 服务实例名，空则由 Name+ID 生成
@@ -385,6 +386,39 @@ func (l logAdapter) Write(p []byte) (int, error) {
 // mdnsTransport 基于 github.com/hashicorp/mdns 的 Transport 实现。
 type mdnsTransport struct {
 	log *slog.Logger
+	// 限频日志（每 queryWarnGap 每 key 最多一条）：每 5 秒一轮查询，
+	// 持续失败/持续收不到包时不能每轮都刷。
+	warnMu   sync.Mutex
+	warnLast map[string]time.Time
+	now      func() time.Time
+}
+
+// queryWarnGap 查询告警的最小间隔。
+const queryWarnGap = time.Minute
+
+// warnLimited 按 key 限频打一行 warn：同一 key 每 queryWarnGap 最多一条。
+func (t *mdnsTransport) warnLimited(key, msg string, args ...any) {
+	nowFn := t.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	t.warnMu.Lock()
+	if t.warnLast == nil {
+		t.warnLast = map[string]time.Time{}
+	}
+	if last, seen := t.warnLast[key]; seen && now.Sub(last) < queryWarnGap {
+		t.warnMu.Unlock()
+		return
+	}
+	t.warnLast[key] = now
+	t.warnMu.Unlock()
+	t.log.Warn(msg, args...)
+}
+
+// warnQuery 查询出错时打一行限频 warn（点名错在哪，便于下一轮真机定责）。
+func (t *mdnsTransport) warnQuery(err error) {
+	t.warnLimited("query", "mDNS 查询失败（本轮没收到任何应答就可能因此看不到设备）", "err", err)
 }
 
 // MDNSTransport 返回走真实网络的 Transport。
@@ -411,21 +445,33 @@ func (t *mdnsTransport) Query(ctx context.Context, service string, emit func(rec
 	params.Entries = entries
 
 	done := make(chan struct{})
+	var got atomic.Int64
 	go func() {
 		defer close(done)
 		for e := range entries {
 			if e == nil {
 				continue
 			}
+			got.Add(1)
 			emit(toRecord(e))
 		}
 	}()
 
 	// QueryContext 在超时或 ctx 取消后返回；返回后不会再往 entries 发，
-	// 这时 close 才安全。
-	_ = mdns.QueryContext(ctx, params)
+	// 这时 close 才安全。出错（建不出收发端点 / ctx 取消）不吞：限频打一行
+	// warn，否则「一台设备都发现不到」时看不到任何线索。
+	if err := mdns.QueryContext(ctx, params); err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
+		t.warnQuery(err)
+	}
 	close(entries)
 	<-done
+	// 一轮查询一条应答都没收到时留一行限频 warn：这正是「Windows 侧看不到
+	// Mac / 设备表里那台一直 offline」的可观察信号（区分「没收到广播」与
+	// 「收到但校验没过」）。
+	if got.Load() == 0 {
+		t.warnLimited("empty", "mDNS 本轮查询没有收到任何应答（对方广播没到，或本机收不到组播）",
+			"service", service)
+	}
 }
 
 // Advertise 注册本机服务。端口为 0（尚未监听）时明确报错，不广播假端口。

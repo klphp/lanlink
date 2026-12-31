@@ -478,3 +478,90 @@ func startUnknownOpServer(t *testing.T, srvIdent *Identity) int {
 	}()
 	return ln.Addr().(*net.TCPAddr).Port
 }
+
+// 身份校验失败（连不上 / 超时 / 读不到应答）必须在默认级别（Info）留下痕迹：
+// 原先走 slog.Debug，线上日志里「设备一直不在表里」看不出任何原因。
+// 删掉 Identify 失败分支里那行 Info（或把它降回 Debug），这条测试即变红。
+func TestVerifierIdentifyFailLoggedAtInfo(t *testing.T) {
+	client, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "cli"))
+	if err != nil {
+		t.Fatalf("客户端身份：%v", err)
+	}
+	// 取一个没人监听的端口：identify 一定连不上（不是 ErrIdentifyMismatch），
+	// 走的是「未通过，稍后重试」那条分支。
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("取端口：%v", err)
+	}
+	deadPort := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+
+	buf := &lockedBuf{}
+	// 特意用 Info 级（线上默认级别一致）：日志降回 Debug 这条就抓不到。
+	logger := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	v := NewVerifier(client, nil, logger)
+
+	const badID = "11111111-2222-4333-8444-555555555555"
+	if v.Allow(badID, "127.0.0.1", 0, deadPort) {
+		t.Fatal("首次见到不应放行")
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) && !strings.Contains(buf.String(), "身份校验未通过") {
+		time.Sleep(30 * time.Millisecond)
+	}
+	out := buf.String()
+	if !strings.Contains(out, "身份校验未通过") {
+		t.Fatalf("失败路径应在 Info 级留一行，实际日志：\n%s", out)
+	}
+	if !strings.Contains(out, "level=INFO") {
+		t.Fatalf("应为 Info 级日志，实际：\n%s", out)
+	}
+	if !strings.Contains(out, badID) || !strings.Contains(out, "127.0.0.1") {
+		t.Fatalf("诊断行应带 peerID 与 addr，实际：\n%s", out)
+	}
+	// 失败要落进 failed：冷却期内再 Allow 仍 false（不重复发起连接）。
+	if v.Allow(badID, "127.0.0.1", 0, deadPort) {
+		t.Fatal("冷却期内不应放行")
+	}
+}
+
+// failTTL 冷却分支原先静默 return false：补的 warn 要能看见，且同一 id
+// 每分钟最多一条（限频）。去掉限频判断会打出 3 条；去掉日志则 0 条。
+func TestVerifierFailCooldownWarnRateLimited(t *testing.T) {
+	client, err := LoadOrCreateIdentity(filepath.Join(t.TempDir(), "cli"))
+	if err != nil {
+		t.Fatalf("客户端身份：%v", err)
+	}
+	buf := &lockedBuf{}
+	logger := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	v := NewVerifier(client, nil, logger)
+
+	const id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+	t0 := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	cur := t0
+	v.now = func() time.Time { return cur }
+	v.failTTL = 3 * time.Minute // 拉长冷却窗口，单测限频本身
+
+	v.mu.Lock()
+	v.failed[id] = t0
+	v.mu.Unlock()
+
+	countWarn := func() int { return strings.Count(buf.String(), "冷却中") }
+	check := func(offset time.Duration, wantLog int) {
+		t.Helper()
+		cur = t0.Add(offset)
+		before := countWarn()
+		if v.Allow(id, "127.0.0.1", 47531, 47532) {
+			t.Fatalf("偏移 %v：冷却期内不应放行", offset)
+		}
+		got := countWarn() - before
+		if got != wantLog {
+			t.Fatalf("偏移 %v：期望冷却日志 %d 条，实得 %d 条；日志：\n%s",
+				offset, wantLog, got, buf.String())
+		}
+	}
+	check(10*time.Second, 1)  // 首条
+	check(20*time.Second, 0)  // 分钟内不再刷
+	check(70*time.Second, 1)  // 超过 1 分钟，再放一条
+	check(100*time.Second, 0) // 仍未过 1 分钟
+}

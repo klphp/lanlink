@@ -1,8 +1,10 @@
 package discovery
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -347,5 +349,49 @@ func TestShortIDAndBuildTXT(t *testing.T) {
 	a := Advertisement{ID: "id-1", Name: "A"}
 	if got := strings.Join(a.TXT(), "|"); got != "id=id-1|name=A|ver="+ProtocolVersion {
 		t.Fatalf("空版本应补默认协议版本，得 %q", got)
+	}
+}
+
+// logBuf 并发安全日志缓冲（warn 可能从查询 goroutine 写）。
+type logBuf struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *logBuf) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *logBuf) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// mDNS 查询出错不能吞掉：要打一行限频 warn（每分钟最多一条，避免每 5 秒一轮
+// 查询持续失败时刷屏）。删掉 Query 里对 QueryContext 返回值的判断，这条即变红。
+func TestMDNSTransportWarnQueryRateLimited(t *testing.T) {
+	buf := &logBuf{}
+	logger := slog.New(slog.NewTextHandler(buf, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	tr := &mdnsTransport{log: logger}
+	now := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	tr.now = func() time.Time { return now }
+
+	tr.warnQuery(errors.New("bind udp4 failed"))
+	tr.warnQuery(errors.New("bind udp4 failed"))
+	now = now.Add(30 * time.Second)
+	tr.warnQuery(errors.New("bind udp4 failed"))
+	if got := strings.Count(buf.String(), "mDNS 查询失败"); got != 1 {
+		t.Fatalf("一分钟内只应打 1 条告警，实得 %d 条：\n%s", got, buf.String())
+	}
+	if !strings.Contains(buf.String(), "bind udp4 failed") {
+		t.Fatalf("告警要带原始 err，实际：\n%s", buf.String())
+	}
+	now = now.Add(40 * time.Second)
+	tr.warnQuery(errors.New("bind udp4 failed"))
+	if got := strings.Count(buf.String(), "mDNS 查询失败"); got != 2 {
+		t.Fatalf("超过一分钟应再打一条，实得 %d 条：\n%s", got, buf.String())
 	}
 }
