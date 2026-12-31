@@ -826,6 +826,9 @@ func main() {
 		trayStopCh      = make(chan struct{})
 		trayStopOnce    sync.Once
 		stopTrayRefresh = func() { trayStopOnce.Do(func() { close(trayStopCh) }) }
+		// trayRemoteCache 托盘「共享目录」三级菜单第三层的目录缓存（设备 ID → 目录列表）。
+		// 周期刷新里异步拉取，不阻塞菜单构建；见 tray_remote_shared.go。
+		trayRemoteCache = newTrayRemoteShared()
 	)
 
 	// deviceByID 托盘回调统一按设备 ID 命中设备（回调传的是 ID，不是名字）。
@@ -925,6 +928,7 @@ func main() {
 		return tray.Model{
 			OnlineCount:      online,
 			Devices:          devs,
+			RemoteShared:     trayRemoteCache.snapshot(),
 			SharedDirs:       sharedDirs,
 			ScreenshotDir:    screenshotDir,
 			ControlModes:     controlCopy,
@@ -1052,15 +1056,15 @@ func main() {
 					slog.Error("托盘打开设置窗口失败", "err", err)
 				}
 			},
-			OnOpenRemoteShared: func(device string) {
+			OnOpenRemoteSharedDir: func(device, dir string) {
 				dev, ok := deviceByID(device)
 				if !ok {
 					slog.Warn("共享目录：设备不在列表里", "device", device)
 					return
 				}
-				// 先记目标再开窗口：窗口没开时前端 mount 后自己来取；
-				// 窗口已开时前端收到事件来取（同一个值，取一个清一个）。
-				lanlinkSvc.SetRemoteSharedTarget(dev.ID)
+				// 先记目标（设备 ID + 目录路径）再开窗口：窗口没开时前端 mount 后
+				// 自己来取；窗口已开时前端收到事件来取（同一个值，取一个清一个）。
+				lanlinkSvc.SetRemoteSharedTargetDir(dev.ID, dir)
 				if err := windowManager.Open("settings"); err != nil {
 					slog.Error("托盘打开设置窗口失败", "err", err)
 				}
@@ -1145,6 +1149,23 @@ func main() {
 			case <-tick.C:
 			}
 			m := buildTrayModel()
+			// 异步拉「在线且缓存里没有」的设备的共享目录列表（不阻塞菜单构建）；
+			// 成功后写缓存并触发重画，失败只记一次 Warn 并退避 30 秒。
+			var pe []pair.Peer
+			if svcPeers != nil {
+				pe = svcPeers.List()
+			}
+			var dvs []services.Device
+			if lanlinkSvc != nil {
+				dvs = lanlinkSvc.ListDevices()
+			}
+			trayRemoteCache.refresh(dvs, pe, func(id string) ([]shared.Entry, error) {
+				return lanlinkSvc.RemoteSharedDirs(id)
+			}, func() {
+				if trayRefreshFn != nil {
+					trayRefreshFn()
+				}
+			})
 			key := trayModelKey(m)
 			if key == last {
 				continue

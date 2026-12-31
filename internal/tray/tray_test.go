@@ -458,8 +458,10 @@ func TestBuildMenuRemoteSettings(t *testing.T) {
 	}
 }
 
-// 对方组「共享目录」子菜单是主机列表（不是本机目录）：无设备置灰空子项；
-// 有设备时每台一项，在线可点并回调设备 ID（不是名字），离线括注置灰且无动作。
+// 对方组「共享目录」是三级菜单：共享目录 ▸ 设备 ▸ 该设备的共享目录列表。
+// 无设备置灰空子项；离线设备置灰、不给子菜单；在线设备带目录子菜单（标签是目录
+// 路径 + 权限括注），点目录项回调 (设备ID, 目录路径)；在线但没共享目录显示
+// 不可点的「（未共享目录）」，还没拉到显示「（正在读取…）」。
 func TestBuildMenuRemoteSharedDirsHostList(t *testing.T) {
 	// 无设备：置灰、子项为空
 	m0 := BuildMenu(Model{SharedDirs: []string{"/tmp/demo"}})
@@ -475,14 +477,20 @@ func TestBuildMenuRemoteSharedDirsHostList(t *testing.T) {
 	}
 
 	// 有 2 台设备（一台在线、一台离线）：子菜单正好 2 项，标签是设备名
-	var got []string
+	var gotDevice, gotDir string
 	m := BuildMenu(Model{
 		Devices: []Device{
 			{ID: "id-bed-mac", Name: "卧室-Mac", Online: true},
 			{ID: "id-study-pc", Name: "书房-PC", Online: false},
 		},
-		SharedDirs:         []string{"/tmp/demo"},
-		OnOpenRemoteShared: func(device string) { got = append(got, device) },
+		RemoteShared: map[string][]RemoteSharedEntry{
+			"id-bed-mac": {
+				{Path: `D:\Files`, Access: "rw"},
+				{Path: `D:\Share\ro`, Access: "ro"},
+			},
+		},
+		SharedDirs:            []string{"/tmp/demo"},
+		OnOpenRemoteSharedDir: func(device, dir string) { gotDevice, gotDir = device, dir },
 	})
 	it, ok := findItem(m, LabelRemoteSharedDirs)
 	if !ok {
@@ -494,28 +502,76 @@ func TestBuildMenuRemoteSharedDirsHostList(t *testing.T) {
 	if len(it.Children) != 2 {
 		t.Fatalf("子项应有 2 台设备，得到 %d 项：%v", len(it.Children), labels(it.Children))
 	}
-	if it.Children[0].Label != "卧室-Mac" || !it.Children[0].Enabled {
-		t.Errorf("在线设备项不对：%+v", it.Children[0])
+	devIt := it.Children[0]
+	if devIt.Label != "卧室-Mac" || !devIt.Enabled || !devIt.HasSubmenu {
+		t.Errorf("在线设备项应可点且带子菜单：%+v", devIt)
 	}
-	if it.Children[1].Label != "书房-PC（离线）" || it.Children[1].Enabled {
-		t.Errorf("离线设备项应括注离线且置灰：%+v", it.Children[1])
+	if len(devIt.Children) != 2 {
+		t.Fatalf("在线设备的目录子菜单应有 2 项，得到 %v", labels(devIt.Children))
 	}
-	if it.Children[0].Action == nil {
-		t.Fatal("在线设备项应有动作")
+	if devIt.Children[0].Label != `D:\Files（读写）` || !devIt.Children[0].Enabled {
+		t.Errorf("目录项标签应为路径+权限括注：%+v", devIt.Children[0])
 	}
-	it.Children[0].Action()
-	if len(got) != 1 || got[0] != "id-bed-mac" {
-		t.Errorf("点在线设备应回调设备 ID（不带（离线）），得到 %v", got)
+	if devIt.Children[1].Label != `D:\Share\ro（只读）` {
+		t.Errorf("只读目录项标签不对：%+v", devIt.Children[1])
 	}
-	if it.Children[1].Action != nil {
-		t.Error("离线设备项不该有动作")
+	if devIt.Children[0].Action == nil {
+		t.Fatal("目录项应有动作")
+	}
+	devIt.Children[0].Action()
+	if gotDevice != "id-bed-mac" || gotDir != `D:\Files` {
+		t.Errorf("点目录项应回调 (设备ID, 目录路径)，得到 (%q, %q)", gotDevice, gotDir)
 	}
 
-	// 即使本机 SharedDirs 非空，子项里也不能出现任何目录路径（数据源是主机列表）
+	off := it.Children[1]
+	if off.Label != "书房-PC（离线）" || off.Enabled {
+		t.Errorf("离线设备项应括注离线且置灰：%+v", off)
+	}
+	if off.HasSubmenu || len(off.Children) != 0 {
+		t.Errorf("离线设备不该有子菜单：%+v", off)
+	}
+
+	// 即使本机 SharedDirs 非空，子项里也不能出现任何本机目录路径（数据源是主机列表）
 	for _, c := range it.Children {
 		if c.Label == "/tmp/demo" {
 			t.Errorf("子项里出现了本机目录路径 %q，数据源应为主机列表：%v", c.Label, labels(it.Children))
 		}
+	}
+}
+
+// 在线设备但目录列表为空 → 子菜单一项不可点的「（未共享目录）」；缓存里还没有
+// 这台设备（还没拉到）→ 一项不可点的「（正在读取…）」，两者不能混为一谈。
+func TestBuildMenuRemoteSharedEmptyAndPending(t *testing.T) {
+	m := BuildMenu(Model{
+		Devices: []Device{
+			{ID: "a", Name: "已共享完", Online: true},
+			{ID: "b", Name: "还没拉到", Online: true},
+		},
+		RemoteShared: map[string][]RemoteSharedEntry{"a": {}},
+	})
+	it, ok := findItem(m, LabelRemoteSharedDirs)
+	if !ok {
+		t.Fatalf("缺少菜单项 %q", LabelRemoteSharedDirs)
+	}
+	if len(it.Children) != 2 {
+		t.Fatalf("应有 2 台设备，得到 %d", len(it.Children))
+	}
+	empty := it.Children[0]
+	if !empty.HasSubmenu || len(empty.Children) != 1 {
+		t.Fatalf("空列表设备应有一项占位子菜单：%+v", empty)
+	}
+	if empty.Children[0].Label != labelRemoteSharedEmpty || empty.Children[0].Enabled || empty.Children[0].Action != nil {
+		t.Errorf("空列表占位项应不可点且无动作：%+v", empty.Children[0])
+	}
+	pending := it.Children[1]
+	if !pending.HasSubmenu || len(pending.Children) != 1 {
+		t.Fatalf("未拉到设备应有一项占位子菜单：%+v", pending)
+	}
+	if pending.Children[0].Label != labelRemoteSharedPending || pending.Children[0].Enabled {
+		t.Errorf("未拉到占位项应不可点：%+v", pending.Children[0])
+	}
+	if pending.Children[0].Label == empty.Children[0].Label {
+		t.Error("「未共享目录」与「正在读取」不能是同一个占位")
 	}
 }
 
