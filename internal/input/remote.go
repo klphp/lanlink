@@ -17,7 +17,7 @@ const OpEvent = "input.event"
 
 // maxEventsPerRequest 单次请求最多带多少条事件。
 //
-// 通道一行上限 64KB（internal/pair 的 maxLineBytes），一条事件几十字节，
+// 通道一行上限 32MB（internal/pair 的 maxLineBytes），一条事件几十字节，
 // 批量事件按批切开，一批不超过这个数。
 const maxEventsPerRequest = 200
 

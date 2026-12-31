@@ -18,8 +18,12 @@ type Pusher interface {
 }
 
 // ChunkSize 分块传输的默认每块原始字节数（base64 膨胀 4/3 后再加 JSON 外壳）。
-// 通道单行上限见 internal/pair 的 MaxLineBytes（32MB），32KB 是保守默认值。
-const ChunkSize = 32 * 1024
+// 通道单行上限见 internal/pair 的 MaxLineBytes（32MB），256KB 块 base64 后约
+// 350KB，仍远低于上限。
+// 实测（本机 loopback 走 pair 通道，单轮 4MB，internal/chanio 的
+// BenchmarkChunkUpload）：32KB 每块 18.45 MB/s，256KB 每块 58.30 MB/s（约 3.2 倍），
+// 故取 256KB。
+const ChunkSize = 256 * 1024
 
 // Split 把 data 按 size 切块，返回每块的起止下标（[from, to)）。
 // size <= 0 时用 ChunkSize；data 为空返回 nil。
