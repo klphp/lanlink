@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -28,10 +29,17 @@ type IdentifyResult struct {
 	TrustPort int // 对方可信通道实际监听端口
 	PairPort  int // 对方配对端口实际监听端口
 	Addr      string
+	// PubKey 对方证书里的公钥（base64）。已配对设备用它做身份锚：与
+	// peers.json 里记的公钥不符即视为冒充。
+	PubKey string
 }
 
 // ErrIdentifyMismatch 发现记录与对方应答的身份不一致（id / 版本 / 公钥）。
 var ErrIdentifyMismatch = errors.New("err.pair.identifyMismatch")
+
+// ErrIdentifyUnsupported 对方不认 identify（旧版本回 "unknown op"）。
+// 调用方据此降级为旧行为放行，而不是把旧版本设备永久踢出发现列表。
+var ErrIdentifyUnsupported = errors.New("err.pair.identifyUnsupported")
 
 // Identify 向 addr（host:pairport）发起一次身份查询，返回对方 id / 版本 / 实际端口。
 // 自签证书、不做链校验；应答里的 id 必须等于 wantID、协议版本必须与
@@ -83,6 +91,11 @@ func Identify(ctx context.Context, addr, wantID string, ident *Identity) (Identi
 		return IdentifyResult{}, fmt.Errorf("%w: 读响应失败：%v", ErrPairRemote, err)
 	}
 	if !resp.OK {
+		// 旧版本没有 identify 这个 op：回 "unknown op"。这不是身份不符，而是
+		// 「对方还不会答」，单独成一个错误让调用方降级放行。
+		if strings.Contains(resp.Error, "unknown op") {
+			return IdentifyResult{}, fmt.Errorf("%w: %s", ErrIdentifyUnsupported, resp.Error)
+		}
 		return IdentifyResult{}, fmt.Errorf("%w: 对方回绝：%s", ErrIdentifyMismatch, resp.Error)
 	}
 	if resp.PubKey != "" && resp.PubKey != encodePub(certPub) {
@@ -101,6 +114,7 @@ func Identify(ctx context.Context, addr, wantID string, ident *Identity) (Identi
 		TrustPort: resp.TrustPort,
 		PairPort:  resp.PairPort,
 		Addr:      addr,
+		PubKey:    encodePub(certPub),
 	}, nil
 }
 
@@ -137,11 +151,12 @@ func (p *Pairing) identifyResponse() pairingResponse {
 // 设备时异步向它的配对端口发 identify，id / 协议版本 / 公钥都对上才放行。
 // Verify 结果的缓存时间 ttl 内直接放行；校验失败 failTTL 内不放行也不重试。
 type Verifier struct {
-	ident  *Identity
-	log    *slog.Logger
-	ttl    time.Duration
+	ident   *Identity
+	peers   *Peers // 已配对记录：已知 id 的公钥是身份锚（nil = 没有记录可用）
+	log     *slog.Logger
+	ttl     time.Duration
 	failTTL time.Duration
-	now    func() time.Time
+	now     func() time.Time
 
 	mu      sync.Mutex
 	ok      map[string]verifiedEntry
@@ -149,20 +164,25 @@ type Verifier struct {
 	failed  map[string]time.Time
 }
 
+// verifiedEntry 一条已放行的发现记录。host/advPort/pairPort 是广播里的线索：
+// 缓存命中要求三者与本次广播完全一致（换地址 / 换端口要重新校验，旧条不能当
+// 放行凭据）；trustPort 是校验后得到的可信通道实际端口。
 type verifiedEntry struct {
-	host     string
-	port     int // 可信通道实际端口（identify 应答）
-	pairPort int
-	at       time.Time
+	host      string
+	advPort   int
+	pairPort  int
+	trustPort int
+	at        time.Time
+	degraded  bool // 未做身份校验的放行（旧版本不认 identify / 没广播配对端口）
 }
 
-// NewVerifier 构造校验器。ident 必须非空。
-func NewVerifier(ident *Identity, log *slog.Logger) *Verifier {
+// NewVerifier 构造校验器。ident 必须非空；peers 可为 nil（只做自洽校验）。
+func NewVerifier(ident *Identity, peers *Peers, log *slog.Logger) *Verifier {
 	if log == nil {
 		log = slog.Default()
 	}
 	return &Verifier{
-		ident: ident, log: log,
+		ident: ident, peers: peers, log: log,
 		ttl: 60 * time.Second, failTTL: 5 * time.Second, now: time.Now,
 		ok: map[string]verifiedEntry{}, pending: map[string]bool{}, failed: map[string]time.Time{},
 	}
@@ -170,6 +190,13 @@ func NewVerifier(ident *Identity, log *slog.Logger) *Verifier {
 
 // Allow 判断一条发现记录能否进设备表。首次见到或缓存过期时启动一次后台校验，
 // 本次返回 false；校验通过后下一轮 mDNS 记录（或 Probe）再进来就放行。
+//
+// 放行的三种情形：
+//  1. 校验通过（identify 的 id / 协议版本 / 公钥对上；已配对 id 还要与
+//     peers.json 里记的公钥一致）；
+//  2. 对方不认 identify（旧版本回 unknown op）：降级为旧行为放行并记 warn；
+//  3. 对方没广播配对端口（PairPort<=0，配对服务没起来）：无从校验，同样按
+//     旧行为放行并标未校验，避免这类设备被整批踢出列表。
 func (v *Verifier) Allow(id, addr string, port, pairPort int) bool {
 	if v == nil || v.ident == nil {
 		return true
@@ -177,13 +204,21 @@ func (v *Verifier) Allow(id, addr string, port, pairPort int) bool {
 	if id == "" || addr == "" || id == v.ident.ID {
 		return false
 	}
-	if pairPort <= 0 {
-		return false // 没有配对端口无法校验身份，宁可不用
-	}
 	now := v.now()
 	v.mu.Lock()
-	if e, ok := v.ok[id]; ok && now.Sub(e.at) < v.ttl && (e.host == addr || e.port > 0) {
+	if e, ok := v.ok[id]; ok {
+		// 只有广播三元组完全一致才认这条缓存；不一致立即淘汰，重新走校验。
+		if now.Sub(e.at) < v.ttl && e.host == addr && e.advPort == port && e.pairPort == pairPort {
+			v.mu.Unlock()
+			return true
+		}
+		delete(v.ok, id)
+	}
+	if pairPort <= 0 {
+		// 没有配对端口，没法发起校验：按旧行为放行并标未校验。
+		v.ok[id] = verifiedEntry{host: addr, advPort: port, pairPort: pairPort, trustPort: port, at: now, degraded: true}
 		v.mu.Unlock()
+		v.log.Debug("发现条目未广播配对端口，按旧行为放行（未校验身份）", "peerID", id, "addr", addr)
 		return true
 	}
 	if v.pending[id] {
@@ -197,14 +232,23 @@ func (v *Verifier) Allow(id, addr string, port, pairPort int) bool {
 	v.pending[id] = true
 	v.mu.Unlock()
 
-	go func(target string, wantID string, pport int) {
+	go func(target, wantID, host string, advPort, pport int) {
 		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 		defer cancel()
 		res, err := Identify(ctx, target, wantID, v.ident)
-		v.mu.Lock()
-		delete(v.pending, id)
 		if err != nil {
-			v.failed[id] = v.now()
+			if errors.Is(err, ErrIdentifyUnsupported) {
+				// 旧版本不认 identify：不能把对方永久踢出列表，降级为旧行为放行。
+				v.mu.Lock()
+				delete(v.pending, wantID)
+				v.ok[wantID] = verifiedEntry{host: host, advPort: advPort, pairPort: pport, trustPort: advPort, at: v.now(), degraded: true}
+				v.mu.Unlock()
+				v.log.Warn("对方不支持身份校验（旧版本），按旧行为放行（未校验）", "peerID", wantID, "addr", target, "err", err)
+				return
+			}
+			v.mu.Lock()
+			delete(v.pending, wantID)
+			v.failed[wantID] = v.now()
 			v.mu.Unlock()
 			if errors.Is(err, ErrIdentifyMismatch) {
 				v.log.Warn("发现条目已丢弃：身份校验不符", "peerID", wantID, "addr", target, "err", err)
@@ -213,19 +257,38 @@ func (v *Verifier) Allow(id, addr string, port, pairPort int) bool {
 			}
 			return
 		}
+		// 已配对的 id：公钥必须与 peers.json 里记的一致（身份锚）。不比对的
+		// 话，攻击者广播该 id + 自己的配对端口、用自己的证书应答就能顶掉
+		// 发现表里的地址。未配对的 id 只做自洽校验，不能把自动信任堵死。
+		if v.peers != nil {
+			if p, ok := v.peers.Get(wantID); ok {
+				want, kerr := p.Key()
+				if kerr != nil || encodePub(want) != res.PubKey {
+					v.mu.Lock()
+					delete(v.pending, wantID)
+					v.failed[wantID] = v.now()
+					v.mu.Unlock()
+					v.log.Warn("发现条目已丢弃：公钥与配对记录不一致（疑似冒充）",
+						"peerID", wantID, "addr", target, "name", res.Name)
+					return
+				}
+			}
+		}
 		// identify 返回的实际端口才是权威值；对方没报时退回广播里的。
 		tp := res.TrustPort
 		if tp <= 0 {
-			tp = port
+			tp = advPort
 		}
 		pp := res.PairPort
 		if pp <= 0 {
 			pp = pport
 		}
-		v.ok[id] = verifiedEntry{host: addr, port: tp, pairPort: pp, at: v.now()}
+		v.mu.Lock()
+		delete(v.pending, wantID)
+		v.ok[wantID] = verifiedEntry{host: host, advPort: advPort, pairPort: pport, trustPort: tp, at: v.now()}
 		v.mu.Unlock()
-		v.log.Info("身份校验通过", "peer", res.Name, "peerID", id, "addr", addr, "trustPort", tp, "pairPort", pp)
-	}(net.JoinHostPort(addr, strconv.Itoa(pairPort)), id, pairPort)
+		v.log.Info("身份校验通过", "peer", res.Name, "peerID", wantID, "addr", host, "trustPort", tp, "pairPort", pp)
+	}(net.JoinHostPort(addr, strconv.Itoa(pairPort)), id, addr, port, pairPort)
 
 	return false
 }
@@ -238,10 +301,10 @@ func (v *Verifier) Lookup(id string) (string, int, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	e, ok := v.ok[id]
-	if !ok || v.now().Sub(e.at) >= v.ttl || e.host == "" || e.port <= 0 {
+	if !ok || v.now().Sub(e.at) >= v.ttl || e.host == "" || e.trustPort <= 0 {
 		return "", 0, false
 	}
-	return e.host, e.port, true
+	return e.host, e.trustPort, true
 }
 
 // PairPort 已校验设备的配对端口（实际值，不是默认常量）。
@@ -261,8 +324,8 @@ func (v *Verifier) PairPort(id string) int {
 // 文件发送、剪贴板同步）优先按「已校验发现列表」解析目标地址，找不到再回退
 // 到 peers.json 里保存的地址。
 var (
-	resolverMu   sync.RWMutex
-	resolver     func(id string) (string, int, bool)
+	resolverMu sync.RWMutex
+	resolver   func(id string) (string, int, bool)
 )
 
 // SetDiscoveryResolver 设置出站地址解析器（nil 关闭）。
