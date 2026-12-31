@@ -52,6 +52,7 @@ type RemoteService struct {
 	opPerm func() string
 	log    *slog.Logger
 	onSet  func(Settings)
+	lister DirLister
 }
 
 // RemoteServiceOptions 构造参数。
@@ -60,7 +61,9 @@ type RemoteServiceOptions struct {
 	OpPerm func() string
 	// OnApplied 远程改成功后的回调（主程序拿它把剪贴板条数等即时生效）；可为 nil。
 	OnApplied func(Settings)
-	Logger    *slog.Logger
+	// Lister 列目录实现（settings.listDir 用）；零值走本机实际环境。
+	Lister DirLister
+	Logger *slog.Logger
 }
 
 // NewRemoteService 构造远程设置服务端。
@@ -74,16 +77,18 @@ func NewRemoteService(store *Store, opts RemoteServiceOptions) *RemoteService {
 		opPerm: opts.OpPerm,
 		log:    log,
 		onSet:  opts.OnApplied,
+		lister: opts.Lister,
 	}
 }
 
-// Register 把 settings.get / settings.set 挂到可信通道服务端上。
+// Register 把 settings.get / settings.set / settings.listDir 挂到可信通道服务端上。
 func (s *RemoteService) Register(srv *pair.Server) {
 	if srv == nil || s == nil {
 		return
 	}
 	srv.Handle(OpGet, s.handleGet)
 	srv.Handle(OpSet, s.handleSet)
+	srv.Handle(OpListDir, s.handleListDir)
 }
 
 // inbound 两道门。不通过时返回可判定的错误码（调用方直接把它带回去）。
@@ -164,6 +169,30 @@ func (s *RemoteService) handleSet(_ context.Context, body json.RawMessage) (any,
 		s.onSet(next)
 	}
 	return next, nil
+}
+
+// listDirRequest settings.listDir 的请求负载：要列哪个目录（空 = 对方家目录）。
+type listDirRequest struct {
+	Path string `json:"path"`
+}
+
+// handleListDir 列对方机器上的一个目录（只回子目录名，不回文件名与内容）。
+// 与 get/set 同一道门：操作权限禁止或配置修改权限不是跟随，一律回绝。
+func (s *RemoteService) handleListDir(_ context.Context, body json.RawMessage) (any, error) {
+	if err := s.inbound(OpListDir); err != nil {
+		return nil, err
+	}
+	var req listDirRequest
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, errors.New("请求不是合法 JSON")
+		}
+	}
+	out, err := s.lister.List(req.Path)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // decodeField 把补丁里一个字段的值解进 cur。取值合法性由 Patch 的 validate 兜底。
