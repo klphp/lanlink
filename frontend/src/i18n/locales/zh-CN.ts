@@ -49,6 +49,7 @@ export const zhCN: Record<string, string> = {
   "settings.local.deviceName": "本机名称",
   "settings.local.deviceNameEmpty": "未填写（用系统名称）",
   "settings.local.receiveDir": "接收文件的保存位置",
+  "settings.local.screenshotDir": "截图保存位置",
   "settings.local.edit": "更改",
   "settings.local.change": "更改",
 

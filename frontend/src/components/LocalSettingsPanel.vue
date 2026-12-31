@@ -76,6 +76,7 @@ const editingName = ref(false);
 const nameDraft = ref("");
 
 const pickingDir = ref(false);
+const pickingShotDir = ref(false);
 
 function startEditName() {
   nameDraft.value = settings.value?.deviceName ?? "";
@@ -106,6 +107,24 @@ async function pickReceiveDir() {
     showError(e);
   } finally {
     pickingDir.value = false;
+  }
+}
+
+// 截图保存位置：同接收目录，选到的是绝对路径，原样写进 settings.screenshotDir。
+async function pickScreenshotDir() {
+  if (!settings.value || pickingShotDir.value) return;
+  pickingShotDir.value = true;
+  errorMsg.value = "";
+  try {
+    const picked = await LanlinkService.PickScreenshotDir();
+    if (picked && picked !== settings.value.screenshotDir) {
+      settings.value = { ...settings.value, screenshotDir: picked };
+      await save();
+    }
+  } catch (e) {
+    showError(e);
+  } finally {
+    pickingShotDir.value = false;
   }
 }
 
@@ -251,6 +270,23 @@ onMounted(load);
             class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
             :disabled="loading || saving || pickingDir || !settings"
             @click="pickReceiveDir"
+          >
+            {{ t("settings.local.change") }}
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
+            <div class="text-sm font-medium">{{ t("settings.local.screenshotDir") }}</div>
+            <div class="truncate font-mono text-xs text-muted-foreground">
+              {{ settings?.screenshotDir || "—" }}
+            </div>
+          </div>
+          <button
+            type="button"
+            class="shrink-0 whitespace-nowrap rounded-md border border-border px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground disabled:opacity-50"
+            :disabled="loading || saving || pickingShotDir || !settings"
+            @click="pickScreenshotDir"
           >
             {{ t("settings.local.change") }}
           </button>

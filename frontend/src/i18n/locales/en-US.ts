@@ -40,6 +40,7 @@ export const enUS: Record<string, string> = {
   "settings.local.deviceName": "Device name",
   "settings.local.deviceNameEmpty": "Not set (uses the system name)",
   "settings.local.receiveDir": "Where received files are saved",
+  "settings.local.screenshotDir": "Where screenshots are saved",
   "settings.local.edit": "Change",
   "settings.local.change": "Change",
 
