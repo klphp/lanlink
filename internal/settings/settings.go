@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,6 +42,12 @@ const (
 
 	FormatPNG  = "png"
 	FormatJPEG = "jpeg"
+
+	// FixedScreenshotFormat 截屏格式对外固定为 png：不再让用户选。
+	// FormatJPEG 保留常量只是为了读得懂旧 settings.json 里的历史取值。
+	FixedScreenshotFormat = FormatPNG
+	// FixedClipboardLimit 剪贴板历史保留条数固定 99：不再让用户改。
+	FixedClipboardLimit = 99
 )
 
 // 文件名与目录名。
@@ -62,7 +69,8 @@ type Settings struct {
 	ConfigMode string `json:"configMode"`
 	// OpPermission 操作权限：allow 允许（默认）/ deny 禁止。总开关。
 	OpPermission string `json:"opPermission"`
-	// ClipboardLimit 剪贴板历史保留条数，正整数。
+	// ClipboardLimit 剪贴板历史保留条数。固定 99（FixedClipboardLimit），
+	// 字段保留只为兼容旧 settings.json：读到别的值按 99 跑并存回旧值不动。
 	ClipboardLimit int `json:"clipboardLimit"`
 	// DeviceName 设备显示名；留空时运行期用主机名，这里不写死。
 	DeviceName string `json:"deviceName"`
@@ -70,7 +78,8 @@ type Settings struct {
 	ReceiveDir string `json:"receiveDir"`
 	// ScreenshotDir 截屏保存目录：同样 ~/ 开头写法或本机绝对路径。
 	ScreenshotDir string `json:"screenshotDir"`
-	// ScreenshotFormat 截屏格式：png（默认）/ jpeg。
+	// ScreenshotFormat 截屏格式。固定 png（FixedScreenshotFormat），
+	// 字段保留只为兼容旧 settings.json：读到别的值按 png 跑并存回旧值不动。
 	ScreenshotFormat string `json:"screenshotFormat"`
 	// AutoStart 开机自启动。
 	AutoStart bool `json:"autoStart"`
@@ -84,11 +93,11 @@ func Default() Settings {
 	return Settings{
 		ConfigMode:       ConfigModeLocal,
 		OpPermission:     OpPermissionAllow,
-		ClipboardLimit:   99,
+		ClipboardLimit:   FixedClipboardLimit,
 		DeviceName:       "",
 		ReceiveDir:       DefaultReceiveDir(),
 		ScreenshotDir:    DefaultScreenshotDir(),
-		ScreenshotFormat: FormatPNG,
+		ScreenshotFormat: FixedScreenshotFormat,
 		AutoStart:        false,
 	}
 }
@@ -224,6 +233,19 @@ func parse(raw []byte) (parsed, error) {
 		return out, err
 	}
 
+	// 旧文件里还留着可以选格式、可以改条数时代的取值：加载时按固定值跑。
+	// 不改文件本身（用户文件不动），只在运行期归一，并 warn 一次说明是哪一项。
+	if out.settings.ScreenshotFormat != FixedScreenshotFormat {
+		slog.Warn("截屏格式旧值按 png 处理（该选项已固定为 png）",
+			"file", out.settings.ScreenshotFormat, "use", FixedScreenshotFormat)
+		out.settings.ScreenshotFormat = FixedScreenshotFormat
+	}
+	if out.settings.ClipboardLimit != FixedClipboardLimit {
+		slog.Warn("剪贴板条数旧值按固定条数处理（该选项已固定）",
+			"file", out.settings.ClipboardLimit, "use", FixedClipboardLimit)
+		out.settings.ClipboardLimit = FixedClipboardLimit
+	}
+
 	for k, v := range top {
 		if !knownKeys[k] {
 			out.extras[k] = v
@@ -256,6 +278,9 @@ func describeJSONError(raw []byte, err error) string {
 
 // validate 校验取值。错误信息必须点名是哪个字段 —— 用户手工改坏了文件，
 // 得让他知道改哪一行。
+//
+// 这里只管「值本身合法不合法」（旧文件里的 jpeg 也要能读进来）；
+// 「字段已固定、不接受改」的口径在 validateFixed 里，只卡写入路径。
 func validate(s *Settings) error {
 	switch s.ConfigMode {
 	case ConfigModeLocal, ConfigModeFollow:
@@ -283,6 +308,21 @@ func validate(s *Settings) error {
 	}
 	if err := checkDirPath("screenshotDir", s.ScreenshotDir); err != nil {
 		return err
+	}
+	return nil
+}
+
+// validateFixed 两个已固定的字段不接受写入改动：
+// 截屏格式固定 png（不再有 png/jpeg 可选），剪贴板条数固定 99（不再让用户改）。
+// 旧 settings.json 里的历史取值走 parse 的归一化，不走这里。
+func validateFixed(s *Settings) error {
+	if s.ScreenshotFormat != FixedScreenshotFormat {
+		return fmt.Errorf("字段 screenshotFormat 已固定为 %s，不接受修改：%q",
+			FixedScreenshotFormat, s.ScreenshotFormat)
+	}
+	if s.ClipboardLimit != FixedClipboardLimit {
+		return fmt.Errorf("字段 clipboardLimit 已固定为 %d，不接受修改：%d",
+			FixedClipboardLimit, s.ClipboardLimit)
 	}
 	return nil
 }
@@ -414,6 +454,9 @@ func (s *Store) Set(v Settings) error {
 	if err := validate(&v); err != nil {
 		return err
 	}
+	if err := validateFixed(&v); err != nil {
+		return err
+	}
 	// 先读一遍磁盘：目的只是拿到文件里的未知字段，写回时原样带上。
 	// 读不成功（文件不存在或已损坏）不阻止 Set —— Set 是调用方的主动写入，
 	// 而且写之前旧文件会先存成 .bak。
@@ -440,6 +483,9 @@ func (s *Store) Patch(mutate func(*Settings) error) (Settings, error) {
 		return s.cur, err
 	}
 	if err := validate(&next); err != nil {
+		return s.cur, err
+	}
+	if err := validateFixed(&next); err != nil {
 		return s.cur, err
 	}
 	if err := s.writeLocked(next, cloneExtras(s.extras)); err != nil {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/klphp/lanlink/internal/discovery"
@@ -179,11 +180,9 @@ func TestRemoteSettingsFollowGetAndSet(t *testing.T) {
 	}
 
 	want := map[string]any{
-		"receiveDir":       "~/Downloads/lanlink-incoming",
-		"screenshotDir":    "~/Pictures/lanlink-shots",
-		"screenshotFormat": settings.FormatJPEG,
-		"deviceName":       "改过的名字",
-		"clipboardLimit":   float64(42),
+		"receiveDir":    "~/Downloads/lanlink-incoming",
+		"screenshotDir": "~/Pictures/lanlink-shots",
+		"deviceName":    "改过的名字",
 	}
 	if err := svc.RemoteSetSettings(nodeID, want); err != nil {
 		t.Fatalf("RemoteSetSettings follow: %v", err)
@@ -199,9 +198,9 @@ func TestRemoteSettingsFollowGetAndSet(t *testing.T) {
 	}
 	if cur.ReceiveDir != "~/Downloads/lanlink-incoming" ||
 		cur.ScreenshotDir != "~/Pictures/lanlink-shots" ||
-		cur.ScreenshotFormat != settings.FormatJPEG ||
 		cur.DeviceName != "改过的名字" ||
-		cur.ClipboardLimit != 42 {
+		cur.ScreenshotFormat != settings.FixedScreenshotFormat ||
+		cur.ClipboardLimit != settings.FixedClipboardLimit {
 		t.Fatalf("远程改后的设置没落盘：%+v", cur)
 	}
 	if cur.ConfigMode != settings.ConfigModeFollow || cur.OpPermission != settings.OpPermissionAllow {
@@ -211,7 +210,7 @@ func TestRemoteSettingsFollowGetAndSet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("第二次 RemoteGetSettings: %v", err)
 	}
-	if again.DeviceName != "改过的名字" || again.ClipboardLimit != 42 {
+	if again.DeviceName != "改过的名字" || again.ClipboardLimit != settings.FixedClipboardLimit {
 		t.Fatalf("远程读回的值与写入不一致：%+v", again)
 	}
 }
@@ -413,5 +412,52 @@ func TestRemoteListDirsUnknownAndOffline(t *testing.T) {
 	svc.disc = discovery.New(nil, discovery.Options{OwnID: "本机"})
 	if _, err := svc.RemoteListDirs(nodeID, ""); !errors.Is(err, ErrDeviceOffline) {
 		t.Fatalf("离线设备应回 err.device.offline，得到 %v", err)
+	}
+}
+
+// ⑪ screenshotFormat / clipboardLimit 两项已固定，不在远程白名单里：
+// 远端 patch 带这两个键时整单回 err.settings.fieldNotAllowed，一个字段都不落盘。
+func TestRemoteSettingsRejectsFixedFields(t *testing.T) {
+	cases := []struct {
+		name  string
+		patch map[string]any
+	}{
+		{"screenshotFormat", map[string]any{"screenshotFormat": settings.FormatJPEG}},
+		{"clipboardLimit", map[string]any{"clipboardLimit": float64(42)}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			svc, node, nodeID := settingsTestPair(t, settings.ConfigModeFollow, func() string {
+				return settings.OpPermissionAllow
+			})
+			base, err := node.store.Get()
+			if err != nil {
+				t.Fatalf("取基线 Get: %v", err)
+			}
+			if base.ConfigMode != settings.ConfigModeFollow {
+				t.Fatalf("基线配置应为 follow，实际 %q", base.ConfigMode)
+			}
+			// 同一单里混一个合法字段：必须整单拒，deviceName 也不能写进去。
+			patch := map[string]any{"deviceName": "不该被写进去"}
+			for k, v := range c.patch {
+				patch[k] = v
+			}
+			err = svc.RemoteSetSettings(nodeID, patch)
+			if !errors.Is(err, settings.ErrFieldNotAllowed) {
+				t.Fatalf("带 %s 应回 err.settings.fieldNotAllowed，得到 %v", c.name, err)
+			}
+			if !strings.Contains(err.Error(), c.name) {
+				t.Errorf("错误应点名 %s，实际: %v", c.name, err)
+			}
+			cur, err := node.store.Get()
+			if err != nil {
+				t.Fatalf("对方 store.Get: %v", err)
+			}
+			if cur.ScreenshotFormat != base.ScreenshotFormat ||
+				cur.ClipboardLimit != base.ClipboardLimit ||
+				cur.DeviceName != base.DeviceName {
+				t.Fatalf("整单被拒后不该落任何字段：base=%+v cur=%+v", base, cur)
+			}
+		})
 	}
 }

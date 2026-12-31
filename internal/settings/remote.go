@@ -32,12 +32,12 @@ var (
 //
 // configMode / opPermission 只能在本机改（放出去等于让对方给自己提权）；
 // autoStart 要动系统的开机注册，只在本地生效，同样不进白名单。
+// screenshotFormat（固定 png）、clipboardLimit（固定 99）两项已经固定，
+// 不再允许远程改，同其他白名单外的键一样整单回 err.settings.fieldNotAllowed。
 var remoteWhitelist = map[string]bool{
-	"receiveDir":       true,
-	"screenshotDir":    true,
-	"screenshotFormat": true,
-	"deviceName":       true,
-	"clipboardLimit":   true,
+	"receiveDir":    true,
+	"screenshotDir": true,
+	"deviceName":    true,
 }
 
 // RemoteService 远程设置的被请求方：把 settings.get / settings.set 挂到可信通道上。
@@ -203,12 +203,8 @@ func decodeField(cur *Settings, key string, raw json.RawMessage) error {
 		err = json.Unmarshal(raw, &cur.ReceiveDir)
 	case "screenshotDir":
 		err = json.Unmarshal(raw, &cur.ScreenshotDir)
-	case "screenshotFormat":
-		err = json.Unmarshal(raw, &cur.ScreenshotFormat)
 	case "deviceName":
 		err = json.Unmarshal(raw, &cur.DeviceName)
-	case "clipboardLimit":
-		err = json.Unmarshal(raw, &cur.ClipboardLimit)
 	default:
 		return fmt.Errorf("%w：%s", ErrFieldNotAllowed, key)
 	}

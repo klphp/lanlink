@@ -1,7 +1,7 @@
 // Package screenshot 截屏。
 //
 // 平台差异（枚举显示器、抓像素、权限检测）收在 backend_*.go；
-// 本文件负责：格式选择（settings.screenshotFormat）、权限不足时的明确报错、
+// 本文件负责：格式固定 png（不再读 settings.screenshotFormat）、权限不足时的明确报错、
 // 全黑帧检测、编码与原子落盘。
 //
 // 口径：截屏不弹确认框，能不能截由本机 settings.opPermission 决定（在调用侧判断）。
@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"image/jpeg"
 	"image/png"
 	"log/slog"
 	"os"
@@ -225,21 +224,16 @@ func (s *Service) CaptureAll() ([]Image, error) {
 	return out, firstErr
 }
 
-// effective 解析保存目录与格式：settings 里取，取不到用默认值。
+// effective 解析保存目录与格式：目录取自 settings，格式固定 png。
 func (s *Service) effective() (dir, format string) {
 	def := settings.Default()
-	dir, format = def.ScreenshotDir, def.ScreenshotFormat
+	dir, format = def.ScreenshotDir, settings.FixedScreenshotFormat
 	if s.st != nil {
 		v, err := s.st.Get()
 		if err != nil {
 			s.log.Warn("读本机设置失败，截屏参数用默认值", "err", err)
-		} else {
-			if strings.TrimSpace(v.ScreenshotDir) != "" {
-				dir = v.ScreenshotDir
-			}
-			if strings.TrimSpace(v.ScreenshotFormat) != "" {
-				format = v.ScreenshotFormat
-			}
+		} else if strings.TrimSpace(v.ScreenshotDir) != "" {
+			dir = v.ScreenshotDir
 		}
 	}
 	if s.dirFn != nil {
@@ -251,12 +245,10 @@ func (s *Service) effective() (dir, format string) {
 	return expandHome(dir), normalizeFormat(format)
 }
 
-// normalizeFormat 只认 png / jpeg，其余回落 png。
+// normalizeFormat 截屏格式固定 png：不再支持 jpeg，任何输入一律按 png 走
+// （旧 settings.json 里的 jpeg 已在 settings.parse 归一并 warn）。
 func normalizeFormat(f string) string {
-	if strings.EqualFold(strings.TrimSpace(f), settings.FormatJPEG) {
-		return settings.FormatJPEG
-	}
-	return settings.FormatPNG
+	return settings.FixedScreenshotFormat
 }
 
 // expandHome 把 ~/ 相对写法展开成绝对路径；其它写法原样返回。
@@ -275,24 +267,16 @@ func expandHome(p string) string {
 	return filepath.Join(home, p[2:])
 }
 
-// fileName 截图文件名：Screen-YYYYMMDD-HHMMSS.<ext>。
+// fileName 截图文件名：Screen-YYYYMMDD-HHMMSS.png（格式已固定 png）。
 func fileName(t time.Time, format string) string {
-	ext := "png"
-	if format == settings.FormatJPEG {
-		ext = "jpg"
-	}
-	return "Screen-" + t.Format("20060102-150405") + "." + ext
+	_ = format // 格式已固定 png，这里不再分扩展名
+	return "Screen-" + t.Format("20060102-150405") + ".png"
 }
 
-// encode 按格式编码成 PNG / JPEG 字节。
+// encode 编码成 PNG 字节（格式已固定 png，不再有 JPEG 分支）。
 func encode(img image.Image, format string) ([]byte, error) {
+	_ = format
 	var buf bytes.Buffer
-	if format == settings.FormatJPEG {
-		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
-			return nil, fmt.Errorf("%w：JPEG 编码失败：%v", ErrCaptureFailed, err)
-		}
-		return buf.Bytes(), nil
-	}
 	if err := png.Encode(&buf, img); err != nil {
 		return nil, fmt.Errorf("%w：PNG 编码失败：%v", ErrCaptureFailed, err)
 	}

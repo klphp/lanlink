@@ -9,6 +9,7 @@ import (
 	"image/color"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -343,5 +344,34 @@ func TestLoopbackCapture(t *testing.T) {
 		t.Fatal("对方禁止时截屏应失败")
 	} else if !errors.Is(err, screenshot.ErrPermissionDenied) || !strings.Contains(err.Error(), "操作权限为禁止") {
 		t.Fatalf("应带 err.screenshot.permissionDenied + 原因，得到 %v", err)
+	}
+}
+
+// 截图格式已固定 png：旧 settings.json 里写着 jpeg 也按 png 落 .png 文件。
+func TestFormatFixedToPNGDespiteLegacySetting(t *testing.T) {
+	dir := t.TempDir()
+	cfg := t.TempDir()
+	legacy := `{"screenshotDir":"` + dir + `","screenshotFormat":"jpeg"}`
+	if err := os.WriteFile(filepath.Join(cfg, "settings.json"), []byte(legacy), 0o600); err != nil {
+		t.Fatalf("写旧 settings.json: %v", err)
+	}
+	st, err := settings.New(cfg)
+	if err != nil {
+		t.Fatalf("settings: %v", err)
+	}
+
+	c := &Client{st: st, log: slog.New(slog.NewTextHandler(discard{}, nil)), now: time.Now}
+	if got := c.format(); got != settings.FixedScreenshotFormat {
+		t.Fatalf("截图格式应固定 %s（旧值 jpeg 也按 png），实际 %q", settings.FixedScreenshotFormat, got)
+	}
+	if _, format := c.dirAndFormat(); format != settings.FixedScreenshotFormat {
+		t.Fatalf("dirAndFormat 的格式应固定 %s，实际 %q", settings.FixedScreenshotFormat, format)
+	}
+	p, err := c.save([]byte("hello-png"), c.format())
+	if err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	if !strings.HasSuffix(p, ".png") {
+		t.Fatalf("落盘扩展名应为 .png，实际 %s", p)
 	}
 }
