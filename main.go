@@ -863,6 +863,14 @@ func main() {
 					slog.Warn("发送文件：设备不在列表里", "device", device)
 					return
 				}
+				// 入口留痕：Windows 上曾出现「点了没反应，日志一行没有」——没有入口
+				// 日志就无法区分「托盘回调没走」和「选完文件没发出去」。
+				slog.Info("发送文件：开始选择文件", "device", dev.Name)
+				// 托盘 accessory 形态下没有当前窗口时，OpenFile 对话框不会前置，
+				// 用户看到的就是「点了没反应」。先开设置窗口拿到前台再弹。
+				if application.Get() != nil && application.Get().Window.Current() == nil {
+					windowManager.Open("settings")
+				}
 				// 走绑定方法 PickSendFiles：托盘 accessory 形态下必须 AttachToWindow
 				// 才会弹框（与选择共享目录同一个坑）。
 				paths, derr := lanlinkSvc.PickSendFiles()
@@ -871,8 +879,10 @@ func main() {
 					return
 				}
 				if len(paths) == 0 {
+					slog.Info("发送文件：没有选中文件（取消或对话框未弹出）", "device", dev.Name)
 					return
 				}
+				slog.Info("发送文件：已选文件", "device", dev.Name, "count", len(paths))
 				for _, p := range paths {
 					if _, serr := lanlinkSvc.SendFile(dev.ID, []string{p}); serr != nil {
 						slog.Warn("发送文件失败", "device", dev.Name, "path", p, "err", serr)
