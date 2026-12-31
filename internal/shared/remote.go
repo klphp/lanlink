@@ -26,6 +26,8 @@ const (
 	OpRead   = "share.read"
 	OpWrite  = "share.write"
 	OpDelete = "share.delete"
+	// OpSetAccess 改某个共享目录的权限档位（只改已有条目，不增不删）。
+	OpSetAccess = "share.setAccess"
 )
 
 // 单块大小：通道单行上限 64KB，base64 后约 43KB，留足信封余量。
@@ -63,6 +65,8 @@ type payload struct {
 	Limit  int64  `json:"limit,omitempty"`
 	Size   int64  `json:"size,omitempty"`
 	Data   string `json:"data,omitempty"` // base64
+	// Access 仅 OpSetAccess 用：要改成哪一档（ro / rw / modify）。
+	Access string `json:"access,omitempty"`
 }
 
 // readBeginReply / readChunkReply / writeEndReply 各阶段响应。
@@ -121,10 +125,11 @@ type upload struct {
 // 本机「操作权限 = 禁止」时所有远端请求一律拒绝（err.shared.permissionDenied，
 // 文案带本机设备名）；不静默成功。
 type Service struct {
-	store  *Store
-	opPerm func() string
-	name   func() string
-	log    *slog.Logger
+	store      *Store
+	opPerm     func() string
+	name       func() string
+	configMode func() string
+	log        *slog.Logger
 
 	mu      sync.Mutex
 	uploads map[string]*upload
@@ -135,8 +140,11 @@ type ServiceOptions struct {
 	// OpPerm 读本机「操作权限」（allow / deny）；为空视为 allow。
 	OpPerm func() string
 	// Name 本机设备名（拒绝文案里点名用）。
-	Name   func() string
-	Logger *slog.Logger
+	Name func() string
+	// ConfigMode 读本机「配置修改权限」（local / follow）；为空视为 follow。
+	// 只有 share.setAccess 用它做第二道门：改共享目录权限属于改配置。
+	ConfigMode func() string
+	Logger     *slog.Logger
 }
 
 // NewService 构造共享目录服务。
@@ -146,11 +154,12 @@ func NewService(store *Store, opts ServiceOptions) *Service {
 		log = slog.Default()
 	}
 	return &Service{
-		store:   store,
-		opPerm:  opts.OpPerm,
-		name:    opts.Name,
-		log:     log,
-		uploads: map[string]*upload{},
+		store:      store,
+		opPerm:     opts.OpPerm,
+		name:       opts.Name,
+		configMode: opts.ConfigMode,
+		log:        log,
+		uploads:    map[string]*upload{},
 	}
 }
 
@@ -163,6 +172,7 @@ func (s *Service) Register(srv *pair.Server) {
 	srv.Handle(OpRead, s.handleRead)
 	srv.Handle(OpWrite, s.handleWrite)
 	srv.Handle(OpDelete, s.handleDelete)
+	srv.Handle(OpSetAccess, s.handleSetAccess)
 }
 
 // inbound 本机操作权限是否允许远端共享请求；不允许时记 warn 并返回带设备名的原因。
@@ -386,7 +396,53 @@ func (s *Service) Remove(root, rel string) error {
 	return nil
 }
 
+// ErrConfigNotFollow 本机配置修改权限不是「跟随」：不接受远端改共享目录权限。
+// 键名与 settings 远程设置同一把门保持一致（err.settings.notFollow）。
+var ErrConfigNotFollow = errors.New("err.settings.notFollow")
+
 // ── 通道处理函数 ──
+
+// inboundConfig 改配置类共享操作的第二道门：本机配置修改权限必须是「跟随」。
+// 与 settings 远程设置同一口径（err.settings.notFollow）。
+func (s *Service) inboundConfig(op string) error {
+	if s.configMode == nil {
+		return nil
+	}
+	if s.configMode() != "follow" {
+		s.log.Warn("本机配置修改权限为自主，拒绝远端改共享目录权限", "op", op, "err", ErrConfigNotFollow.Error())
+		return ErrConfigNotFollow
+	}
+	return nil
+}
+
+// handleSetAccess 改一个已有共享目录的权限档位（ro / rw / modify）。
+// 两道门：操作权限允许 + 配置修改权限跟随；不增删目录、不动文件。
+func (s *Service) handleSetAccess(_ context.Context, body json.RawMessage) (any, error) {
+	if err := s.inbound(OpSetAccess); err != nil {
+		return nil, err
+	}
+	if err := s.inboundConfig(OpSetAccess); err != nil {
+		return nil, err
+	}
+	var p payload
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &p); err != nil {
+			return nil, fmt.Errorf("%w：%v", ErrBadRequest, err)
+		}
+	}
+	if strings.TrimSpace(p.Root) == "" {
+		return nil, fmt.Errorf("%w：缺少共享目录路径", ErrBadRequest)
+	}
+	if err := s.store.SetAccess(p.Root, p.Access); err != nil {
+		return nil, err
+	}
+	s.log.Info("共享目录权限已修改", "root", p.Root, "access", p.Access)
+	e, err := s.store.Lookup(p.Root)
+	if err != nil {
+		return nil, err
+	}
+	return e, nil
+}
 
 func (s *Service) handleList(_ context.Context, _ json.RawMessage) (any, error) {
 	if err := s.inbound(OpList); err != nil {
@@ -742,6 +798,11 @@ func (c *Client) WriteFile(ctx context.Context, peer pair.Peer, root, rel, id st
 		return out, err
 	}
 	return out, nil
+}
+
+// SetAccess 让对端改某个已有共享目录的权限档位（ro / rw / modify）。
+func (c *Client) SetAccess(ctx context.Context, peer pair.Peer, root, access string) error {
+	return c.call(ctx, peer, OpSetAccess, payload{Root: root, Access: access}, nil)
 }
 
 // Remove 让对端删掉共享根内的文件（对端只有 modify 权限才允许）。

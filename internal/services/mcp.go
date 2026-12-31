@@ -3,9 +3,11 @@ package services
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"sync"
 
 	"github.com/klphp/lanlink/internal/mcp"
+	"github.com/klphp/lanlink/internal/settings"
 )
 
 // ErrMcpStartFailed MCP 回环入口起不来（端口被占等）。
@@ -86,6 +88,7 @@ func (s *LanlinkService) SetMcpEnabled(on bool) error {
 		}
 		s.mcp.enabled = true
 		s.mcp.addr = addr
+		s.persistMcpEnabled(true)
 		return nil
 	}
 	if s.mcp.hooks.stop != nil {
@@ -95,7 +98,23 @@ func (s *LanlinkService) SetMcpEnabled(on bool) error {
 	}
 	s.mcp.enabled = false
 	s.mcp.addr = ""
+	s.persistMcpEnabled(false)
 	return nil
+}
+
+// persistMcpEnabled 把 MCP 开关写回 settings（改了就要落盘，重启后按它启停）。
+// 设置存储不可用（测试里没挂）时跳过；写盘失败只告警不静默 —— 开关本身已经生效，
+// 但这个改动会在重启后丢失，必须留下痕迹。
+func (s *LanlinkService) persistMcpEnabled(on bool) {
+	if s.settings == nil {
+		return
+	}
+	if _, err := s.settings.Patch(func(cur *settings.Settings) error {
+		cur.McpEnabled = on
+		return nil
+	}); err != nil {
+		slog.Warn("MCP 开关写回设置失败（重启后会回到旧值）", "mcpEnabled", on, "err", err)
+	}
 }
 
 // McpTool MCP 工具清单里的一项（给界面展示用）。

@@ -83,6 +83,9 @@ type Settings struct {
 	ScreenshotFormat string `json:"screenshotFormat"`
 	// AutoStart 开机自启动。
 	AutoStart bool `json:"autoStart"`
+	// McpEnabled MCP 回环入口开关（默认开）。和别的设置一样能本机 / 远程改，
+	// 改完落盘，重启后按它决定是否启动 MCP 入口。
+	McpEnabled bool `json:"mcpEnabled"`
 }
 
 // Default 默认值。文件或键不存在时用它填充。
@@ -99,6 +102,7 @@ func Default() Settings {
 		ScreenshotDir:    DefaultScreenshotDir(),
 		ScreenshotFormat: FixedScreenshotFormat,
 		AutoStart:        false,
+		McpEnabled:       true,
 	}
 }
 
@@ -164,6 +168,7 @@ var knownKeys = map[string]bool{
 	"screenshotDir":    true,
 	"screenshotFormat": true,
 	"autoStart":        true,
+	"mcpEnabled":       true,
 }
 
 // parsed 一次解析的结果：已知字段（缺的填默认值）+ 未知字段原文。
@@ -225,6 +230,11 @@ func parse(raw []byte) (parsed, error) {
 	if v, ok := top["autoStart"]; ok {
 		if err := json.Unmarshal(v, &out.settings.AutoStart); err != nil {
 			return out, fmt.Errorf("字段 autoStart 的值不合法：%v", err)
+		}
+	}
+	if v, ok := top["mcpEnabled"]; ok {
+		if err := json.Unmarshal(v, &out.settings.McpEnabled); err != nil {
+			return out, fmt.Errorf("字段 mcpEnabled 的值不合法：%v", err)
 		}
 	}
 
@@ -378,6 +388,9 @@ func encode(s Settings, extras map[string]json.RawMessage) ([]byte, error) {
 		return nil, err
 	}
 	if err := add("autoStart", s.AutoStart); err != nil {
+		return nil, err
+	}
+	if err := add("mcpEnabled", s.McpEnabled); err != nil {
 		return nil, err
 	}
 	raw, err := json.MarshalIndent(obj, "", "  ")
