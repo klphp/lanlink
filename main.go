@@ -299,6 +299,8 @@ func main() {
 					})
 				}
 				syncer.Register(pserver)
+				// 定期按 hash 对账：补齐离线 / 推送失败期间漏掉的条目（幂等去重）。
+				go syncer.Run(discCtx)
 				// 本机剪贴板监听：系统剪贴板不可用时只做历史存储，不影响其余功能。
 				w := clipboard.NewWatcher(clipStore, syncer, clipboard.SystemSource{}, slog.Default())
 				w.SetSelfName(func() string { return devName })

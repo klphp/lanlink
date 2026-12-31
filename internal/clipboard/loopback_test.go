@@ -178,3 +178,104 @@ func mustJSON(t *testing.T, v any) json.RawMessage {
 }
 
 func containsStr(s, sub string) bool { return strings.Contains(s, sub) }
+
+// TestLoopbackLargeImageSync 大于旧 64KB 上限的图片条目（>100KB base64 后约 140KB）
+// 经可信通道同步到对端，两端条数一致、内容一致。
+func TestLoopbackLargeImageSync(t *testing.T) {
+	a := newLoopbackNode(t, "A")
+	b := newLoopbackNode(t, "B")
+	if err := a.peers.Add(a.peerFor(b)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.peers.Add(b.peerFor(a)); err != nil {
+		t.Fatal(err)
+	}
+	// 120KB 图片：base64 后约 160KB，旧上限 64KB 必被截断。
+	img := make([]byte, 120*1024)
+	for i := range img {
+		img[i] = byte(i * 7 % 251)
+	}
+	e, added, err := a.store.Add(KindImage, img, "A")
+	if err != nil || !added {
+		t.Fatalf("本机新增图片失败：added=%v err=%v", added, err)
+	}
+	if e.Size != len(img) {
+		t.Fatalf("条目 size 不对：%d != %d", e.Size, len(img))
+	}
+	a.syncer.Publish(context.Background(), e)
+
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		got, ok := b.store.Get(e.ID)
+		if ok {
+			if got.Hash != e.Hash || got.Size != e.Size || len(got.Data) != len(img) {
+				t.Fatalf("对端图片条目不对：hash=%s size=%d data=%d", got.Hash, got.Size, len(got.Data))
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等不到大图片条目同步到 B（B 条数 %d）", countOf(b.store))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if at, bt := countOf(a.store), countOf(b.store); at != bt || at != 1 {
+		t.Fatalf("两端条数应一致且为 1，得 A=%d B=%d", at, bt)
+	}
+	_ = base64.StdEncoding // 保留导入给 peerFor 的 base64 用
+}
+
+func countOf(s *Store) int {
+	n, _ := s.Count()
+	return n
+}
+
+// TestLoopbackReconcileByHash 推送阶段对端不在（离线），恢复后按 hash 对账把缺的条目补齐，
+// 已有的 hash 不重复推（幂等）。
+func TestLoopbackReconcileByHash(t *testing.T) {
+	a := newLoopbackNode(t, "A")
+	b := newLoopbackNode(t, "B")
+	if err := a.peers.Add(a.peerFor(b)); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.peers.Add(b.peerFor(a)); err != nil {
+		t.Fatal(err)
+	}
+	// B 已有的条目（hash 应在对账时被判为已有，不重复推）。
+	shared, _, err := a.store.Add(KindText, []byte("already-there"), "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := b.store.Add(KindText, []byte("already-there"), "B"); err != nil {
+		t.Fatal(err)
+	}
+	missed, _, err := a.store.Add(KindText, []byte("missed-while-offline"), "A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.syncer.markDirty(b.ident.ID)
+	a.syncer.reconcile(context.Background())
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if got, ok := b.store.Get(missed.ID); ok {
+			if got.Text != "missed-while-offline" {
+				t.Fatalf("补齐的条目内容不对：%+v", got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("对账没把缺的条目补到 B（B 条数 %d）", countOf(b.store))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if at, bt := countOf(a.store), countOf(b.store); at != bt || at != 2 {
+		t.Fatalf("对账后两端条数应一致且为 2（已有 hash 不重复加），得 A=%d B=%d", at, bt)
+	}
+	// 再跑一次对账：幂等，条数不变。
+	a.syncer.markDirty(b.ident.ID)
+	a.syncer.reconcile(context.Background())
+	if at, bt := countOf(a.store), countOf(b.store); at != 2 || bt != 2 {
+		t.Fatalf("重复对账应幂等，得 A=%d B=%d", at, bt)
+	}
+	_ = shared
+}
