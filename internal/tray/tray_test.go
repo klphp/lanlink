@@ -149,7 +149,7 @@ func TestBuildMenuStatusLineFollowsCount(t *testing.T) {
 
 func TestBuildMenuNoDevicesDisablesDeviceItems(t *testing.T) {
 	m := BuildMenu(Model{OnlineCount: 0, ClipboardEnabled: false, OnOpenSettings: func() {}})
-	for _, label := range []string{LabelControl, LabelCapture, LabelSendFiles} {
+	for _, label := range []string{LabelControl, LabelCapture, LabelSendFiles, LabelRemoteSharedDirs} {
 		it, ok := findItem(m, label)
 		if !ok {
 			t.Fatalf("缺少菜单项 %q", label)
@@ -455,6 +455,67 @@ func TestBuildMenuRemoteSettings(t *testing.T) {
 	}
 	if it.Children[1].Action != nil {
 		t.Error("离线设备项不该有动作")
+	}
+}
+
+// 对方组「共享目录」子菜单是主机列表（不是本机目录）：无设备置灰空子项；
+// 有设备时每台一项，在线可点并回调纯名字，离线括注置灰且无动作。
+func TestBuildMenuRemoteSharedDirsHostList(t *testing.T) {
+	// 无设备：置灰、子项为空
+	m0 := BuildMenu(Model{SharedDirs: []string{"/tmp/demo"}})
+	it0, ok := findItem(m0, LabelRemoteSharedDirs)
+	if !ok {
+		t.Fatalf("缺少菜单项 %q", LabelRemoteSharedDirs)
+	}
+	if it0.Enabled {
+		t.Error("没有已配对设备时 共享目录 应置灰")
+	}
+	if len(it0.Children) != 0 {
+		t.Errorf("没有设备时子项应为空，得到 %d 项", len(it0.Children))
+	}
+
+	// 有 2 台设备（一台在线、一台离线）：子菜单正好 2 项，标签是设备名
+	var got []string
+	m := BuildMenu(Model{
+		Devices: []Device{
+			{Name: "卧室-Mac", Online: true},
+			{Name: "书房-PC", Online: false},
+		},
+		SharedDirs:         []string{"/tmp/demo"},
+		OnOpenRemoteShared: func(device string) { got = append(got, device) },
+	})
+	it, ok := findItem(m, LabelRemoteSharedDirs)
+	if !ok {
+		t.Fatalf("缺少菜单项 %q", LabelRemoteSharedDirs)
+	}
+	if !it.Enabled {
+		t.Error("有设备时 共享目录 应可点")
+	}
+	if len(it.Children) != 2 {
+		t.Fatalf("子项应有 2 台设备，得到 %d 项：%v", len(it.Children), labels(it.Children))
+	}
+	if it.Children[0].Label != "卧室-Mac" || !it.Children[0].Enabled {
+		t.Errorf("在线设备项不对：%+v", it.Children[0])
+	}
+	if it.Children[1].Label != "书房-PC（离线）" || it.Children[1].Enabled {
+		t.Errorf("离线设备项应括注离线且置灰：%+v", it.Children[1])
+	}
+	if it.Children[0].Action == nil {
+		t.Fatal("在线设备项应有动作")
+	}
+	it.Children[0].Action()
+	if len(got) != 1 || got[0] != "卧室-Mac" {
+		t.Errorf("点在线设备应回调纯名字，得到 %v", got)
+	}
+	if it.Children[1].Action != nil {
+		t.Error("离线设备项不该有动作")
+	}
+
+	// 即使本机 SharedDirs 非空，子项里也不能出现任何目录路径（数据源是主机列表）
+	for _, c := range it.Children {
+		if c.Label == "/tmp/demo" {
+			t.Errorf("子项里出现了本机目录路径 %q，数据源应为主机列表：%v", c.Label, labels(it.Children))
+		}
 	}
 }
 

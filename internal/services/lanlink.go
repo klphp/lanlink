@@ -113,6 +113,9 @@ type LanlinkService struct {
 	// remoteTarget 托盘「远程设置」选中的目标设备（前端 mount/收到事件时取走）。
 	remoteTarget remoteTargetState
 
+	// remoteShared 托盘对方组「共享目录」选中的目标设备（前端 mount/收到事件时取走）。
+	remoteShared remoteSharedTargetState
+
 	// live 已配对设备的主动存活兜底（main 构造后 AttachLiveness 挂上 pair.Liveness.Alive）。
 	// mDNS 收不到应答时（Windows 实测），已配对设备靠它仍能显示在线；nil 时不启用。
 	live func(id string) bool

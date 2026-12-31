@@ -83,7 +83,9 @@ type Model struct {
 	OnOpenSettings func()
 	// OnRemoteSettings 选中「远程设置」子菜单里的某台设备时触发（传设备名）。
 	OnRemoteSettings func(device string)
-	OnOpenSharedDir  func(dir string)
+	// OnOpenRemoteShared 选中对方组「共享目录」里的某台设备时触发（传设备名）。
+	OnOpenRemoteShared func(device string)
+	OnOpenSharedDir    func(dir string)
 	// OnControlDevice 选中某台设备 + 某种模式时触发（模式取 ControlMode* 之一）。
 	OnControlDevice func(device string, mode string)
 	OnCaptureScreen func(device string)
@@ -104,9 +106,8 @@ const (
 	LabelControl       = "键盘鼠标控制"
 	LabelCapture       = "屏幕截图"
 	LabelSendFiles     = "发送文件…"
-	// LabelSharedDirs 是己方组的「我的共享目录」，LabelRemoteSharedDirs 是对方组的
-	// 「共享目录」（本卡只加菜单项本身，子菜单仍沿用 sharedDirItems 那份实现；
-	// 远端列目录另开卡）。
+	// LabelSharedDirs 是己方组的「我的共享目录」；LabelRemoteSharedDirs 是对方组的
+	// 「共享目录」——先列主机列表，选中某台设备再去对方共享目录面板（另开卡接）。
 	LabelSharedDirs        = "我的共享目录"
 	LabelRemoteSharedDirs  = "共享目录"
 	LabelOpenScreenshotDir = "打开截图保存目录"
@@ -125,7 +126,7 @@ const (
 //	分隔线 / 我的共享目录 ▸ / 打开截图保存目录 / 查看剪贴板内容 / 设置选项 /
 //	分隔线 / 退出 LanLink
 //
-// 对方组的「共享目录」本卡只落菜单项，子菜单数据源仍沿用 sharedDirItems
+// 对方组的「共享目录」子菜单是主机列表（选设备），再进对方的共享目录面板
 // （远端「主机列表 → 对方共享目录」另开卡接）。
 func BuildMenu(m Model) []Item {
 	hasDevices := len(m.Devices) > 0
@@ -170,9 +171,9 @@ func BuildMenu(m Model) []Item {
 		},
 		{
 			Label:      LabelRemoteSharedDirs,
-			Enabled:    hasDirs,
+			Enabled:    hasDevices,
 			HasSubmenu: true,
-			Children:   sharedDirItems(m.SharedDirs, m.OnOpenSharedDir),
+			Children:   remoteSharedItems(m.Devices, m.OnOpenRemoteShared),
 		},
 		{
 			Label:      LabelRemoteSettings,
@@ -308,6 +309,25 @@ func captureItems(devices []Device, cbDevice func(string), cbDisplay func(string
 			sub = append(sub, it)
 		}
 		out = append(out, Item{Label: deviceLabel(d), Enabled: true, HasSubmenu: true, Children: sub})
+	}
+	return out
+}
+
+// remoteSharedItems 生成对方组「共享目录」子菜单：先列主机列表（每台已配对设备
+// 一项），离线设备也列出但置灰（deviceLabel 已括注「（离线）」），点在线设备触发
+// cb(name)；点完由调用方去打开那台设备的共享目录面板。写法同 remoteSettingsItems。
+func remoteSharedItems(devices []Device, cb func(string)) []Item {
+	if len(devices) == 0 {
+		return nil
+	}
+	out := make([]Item, 0, len(devices))
+	for _, d := range devices {
+		name := d.Name
+		item := Item{Label: deviceLabel(d), Enabled: d.Online}
+		if cb != nil && d.Online {
+			item.Action = func() { cb(name) }
+		}
+		out = append(out, item)
 	}
 	return out
 }
