@@ -187,7 +187,7 @@ func newFourthLoopback(t *testing.T, permB string, permA11y bool) *fourthLoopbac
 		Ident:      lb.identA,
 		Log:        quietLog(),
 		Shot:       newTestShot(t, &fakeBackend{ok: true}, t.TempDir()),
-		ShotRemote: remote.NewClient(lb.identA, nil, quietLog()),
+		ShotRemote: newTestShotRemote(lb.identA, t.TempDir()),
 		UI:         fakeUISvc(permA11y, wideTree()),
 	}
 	return &fourthLoopback{svc: svc}
