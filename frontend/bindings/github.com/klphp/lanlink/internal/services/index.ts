@@ -3,12 +3,14 @@
 
 import * as AIService from "./aiservice.js";
 import * as AppService from "./appservice.js";
+import * as InputControlService from "./inputcontrolservice.js";
 import * as LanlinkService from "./lanlinkservice.js";
 import * as UpdateService from "./updateservice.js";
 import * as WindowService from "./windowservice.js";
 export {
     AIService,
     AppService,
+    InputControlService,
     LanlinkService,
     UpdateService,
     WindowService

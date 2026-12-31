@@ -6,3 +6,18 @@
  */
 export interface Client {
 }
+
+/**
+ * ControlState 受控态的对外快照（绑定方法 InputControlState 返回它）。
+ */
+export interface ControlState {
+    /**
+     * Active 正在被远程控制（3 秒内有事件）。
+     */
+    "active": boolean;
+
+    /**
+     * Stopped 用户已点「停止控制」，暂停接受注入（10 秒无事件自动解除）。
+     */
+    "stopped": boolean;
+}

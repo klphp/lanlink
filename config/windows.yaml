@@ -74,3 +74,20 @@ windows:
     singleton: true
     modal: true
     parent: main
+
+  # 受控端「停止控制」浮窗：本机正在被远程控制时由 Go 侧自动弹出，
+  # 3 秒没有新事件自动关闭。钉在主屏右下角（离工作区边缘 24px，
+  # 避开 Dock / 任务栏），不抢焦点、不进任务栏/Dock。
+  control-stop:
+    title: 停止控制
+    width: 220
+    height: 64
+    url: /?view=control-stop
+    frameless: true
+    resizable: false
+    singleton: true
+    alwaysOnTop: true
+    position: bottom-right
+    margin: 24
+    noActivate: true
+    hiddenOnTaskbar: true
