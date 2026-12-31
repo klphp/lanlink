@@ -160,6 +160,7 @@ export const zhCN: Record<string, string> = {
   "err.pair.permissionDenied": "本机操作权限为禁止，这次配对请求被拒绝了。",
   "err.lanlink.deviceNotFound": "找不到这台设备，可能已经离线，刷新一下再试。",
   "err.lanlink.unavailable": "服务还没准备好，稍后再试。",
+  "err.device.offline": "这台设备当前不在线，连不上。确认对方开着 LanLink 且在同一内网。",
   "err.clipboard.notFound": "这条记录已经不在了，可能已被删除。",
   "err.clipboard.deleteFailed": "删除这条记录失败。",
   "err.clipboard.clearFailed": "清空剪贴板历史失败。",

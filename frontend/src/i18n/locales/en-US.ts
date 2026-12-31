@@ -152,6 +152,7 @@ export const enUS: Record<string, string> = {
   "err.pair.permissionDenied": "Operation permission is set to Deny on this device, so this pairing request was refused.",
   "err.lanlink.deviceNotFound": "Device not found — it may be offline. Refresh and try again.",
   "err.lanlink.unavailable": "The service isn't ready yet. Try again shortly.",
+  "err.device.offline": "That device is offline right now. Make sure LanLink is running there and you're on the same network.",
   "err.clipboard.notFound": "That entry is gone — it may already have been deleted.",
   "err.clipboard.deleteFailed": "Couldn't delete this entry.",
   "err.clipboard.clearFailed": "Couldn't clear the clipboard history.",
