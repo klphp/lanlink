@@ -23,7 +23,7 @@ type settingsNode struct {
 	name  string
 }
 
-func newSettingsNode(t *testing.T, name string, configMode string, opPerm func() string) *settingsNode {
+func newSettingsNode(t *testing.T, name string, configMode string, opPerm func() string, lister ...settings.DirLister) *settingsNode {
 	t.Helper()
 	dir := t.TempDir()
 	ident, err := pair.LoadOrCreateIdentity(dir)
@@ -54,7 +54,11 @@ func newSettingsNode(t *testing.T, name string, configMode string, opPerm func()
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() { _ = srv.Close() })
-	rs := settings.NewRemoteService(st, settings.RemoteServiceOptions{OpPerm: opPerm})
+	ropts := settings.RemoteServiceOptions{OpPerm: opPerm}
+	if len(lister) > 0 {
+		ropts.Lister = lister[0]
+	}
+	rs := settings.NewRemoteService(st, ropts)
 	rs.Register(srv)
 	return &settingsNode{ident: ident, peers: peers, srv: srv, store: st, dir: dir, name: name}
 }
@@ -69,7 +73,7 @@ func (n *settingsNode) peerOf() pair.Peer {
 }
 
 // settingsTestPair 建一台本机 service + 一台对方节点，双方互配。
-func settingsTestPair(t *testing.T, configMode string, opPerm func() string) (*LanlinkService, *settingsNode, string) {
+func settingsTestPair(t *testing.T, configMode string, opPerm func() string, lister ...settings.DirLister) (*LanlinkService, *settingsNode, string) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := settings.New(dir)
@@ -84,7 +88,7 @@ func settingsTestPair(t *testing.T, configMode string, opPerm func() string) (*L
 	if err != nil {
 		t.Fatalf("OpenPeers: %v", err)
 	}
-	node := newSettingsNode(t, "对方设备", configMode, opPerm)
+	node := newSettingsNode(t, "对方设备", configMode, opPerm, lister...)
 	if err := peers.Add(node.peerOf()); err != nil {
 		t.Fatalf("本机添加对方: %v", err)
 	}
@@ -297,5 +301,117 @@ func TestRemoteSettingsDeviceOffline(t *testing.T) {
 	}
 	if err := svc.RemoteSetSettings(nodeID, map[string]any{"deviceName": "x"}); !errors.Is(err, ErrDeviceOffline) {
 		t.Fatalf("离线设备 RemoteSetSettings 应回 err.device.offline，得到 %v", err)
+	}
+}
+
+// listDirTree 造一棵假目录树当「对方机器」的家目录：两个子目录 + 一个普通文件。
+func listDirTree(t *testing.T) (home string, roots []string) {
+	t.Helper()
+	home = t.TempDir()
+	for _, d := range []string{"文档", "图片"} {
+		if err := os.MkdirAll(filepath.Join(home, d), 0o755); err != nil {
+			t.Fatalf("建目录 %s: %v", d, err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(home, "secret.txt"), []byte("不该出现在列目录结果里"), 0o600); err != nil {
+		t.Fatalf("建文件: %v", err)
+	}
+	return home, []string{`C:\`, `E:\`}
+}
+
+func fakeLister(home string, roots []string) settings.DirLister {
+	return settings.DirLister{
+		Home:  func() string { return home },
+		Roots: func() []string { return roots },
+	}
+}
+
+// ⑧ 两道门都把 settings.listDir 挡住：deny 回 remoteDenied，自主回 notFollow，都不返回目录列表。
+func TestRemoteListDirsGated(t *testing.T) {
+	home, roots := listDirTree(t)
+
+	svc, _, nodeID := settingsTestPair(t, settings.ConfigModeFollow, func() string {
+		return settings.OpPermissionDeny
+	}, fakeLister(home, roots))
+	if _, err := svc.RemoteListDirs(nodeID, ""); !errors.Is(err, settings.ErrRemoteDenied) {
+		t.Fatalf("deny 下 RemoteListDirs 应回 err.settings.remoteDenied，得到 %v", err)
+	}
+
+	svc2, _, nodeID2 := settingsTestPair(t, settings.ConfigModeLocal, func() string {
+		return settings.OpPermissionAllow
+	}, fakeLister(home, roots))
+	if _, err := svc2.RemoteListDirs(nodeID2, ""); !errors.Is(err, settings.ErrNotFollow) {
+		t.Fatalf("自主模式下 RemoteListDirs 应回 err.settings.notFollow，得到 %v", err)
+	}
+}
+
+// ⑨ 跟随 + 允许：只列目录不列文件；~ 展开；不存在 → noSuchDir；是文件 → notDir；根层带盘符。
+func TestRemoteListDirsListsOnlyDirs(t *testing.T) {
+	home, roots := listDirTree(t)
+	svc, _, nodeID := settingsTestPair(t, settings.ConfigModeFollow, func() string {
+		return settings.OpPermissionAllow
+	}, fakeLister(home, roots))
+
+	got, err := svc.RemoteListDirs(nodeID, "")
+	if err != nil {
+		t.Fatalf("RemoteListDirs(空路径): %v", err)
+	}
+	if got.Path != home || got.Home != home {
+		t.Fatalf("空路径应落在对方家目录：path=%q home=%q，期望 %q", got.Path, got.Home, home)
+	}
+	// 排序是字节序（sort.Strings）："图片" 在 "文档" 之前，这里只核对集合。
+	if len(got.Dirs) != 2 || got.Dirs[0] != "图片" || got.Dirs[1] != "文档" {
+		t.Fatalf("只应列出两个子目录（不含文件），得到 %v", got.Dirs)
+	}
+	for _, d := range got.Dirs {
+		if d == "secret.txt" {
+			t.Fatalf("列目录结果里出现了文件名：%v", got.Dirs)
+		}
+	}
+	if len(got.Roots) != 2 || got.Roots[0] != `C:\` {
+		t.Fatalf("根层盘符应原样带回，得到 %v", got.Roots)
+	}
+
+	// ~ 展开成家目录
+	got2, err := svc.RemoteListDirs(nodeID, "~")
+	if err != nil {
+		t.Fatalf("RemoteListDirs(~): %v", err)
+	}
+	if got2.Path != home {
+		t.Fatalf("~ 应展开成家目录 %q，得到 %q", home, got2.Path)
+	}
+
+	// 子目录 ~/文档
+	got3, err := svc.RemoteListDirs(nodeID, "~/文档")
+	if err != nil {
+		t.Fatalf("RemoteListDirs(~/文档): %v", err)
+	}
+	if got3.Path != filepath.Join(home, "文档") || len(got3.Dirs) != 0 {
+		t.Fatalf("~/文档 应为空目录，得到 path=%q dirs=%v", got3.Path, got3.Dirs)
+	}
+
+	// 不存在的路径
+	if _, err := svc.RemoteListDirs(nodeID, filepath.Join(home, "没这个目录")); !errors.Is(err, settings.ErrRemoteNoSuchDir) {
+		t.Fatalf("不存在路径应回 err.remote.noSuchDir，得到 %v", err)
+	}
+	// 是文件不是目录
+	if _, err := svc.RemoteListDirs(nodeID, filepath.Join(home, "secret.txt")); !errors.Is(err, settings.ErrRemoteNotDir) {
+		t.Fatalf("文件路径应回 err.remote.notDir，得到 %v", err)
+	}
+}
+
+// ⑩ 未知设备 / 离线设备：列目录沿用 err.pair.notPaired / err.device.offline。
+func TestRemoteListDirsUnknownAndOffline(t *testing.T) {
+	home, roots := listDirTree(t)
+	svc, _, nodeID := settingsTestPair(t, settings.ConfigModeFollow, func() string {
+		return settings.OpPermissionAllow
+	}, fakeLister(home, roots))
+
+	if _, err := svc.RemoteListDirs("no-such-device", ""); !errors.Is(err, ErrDeviceNotPaired) {
+		t.Fatalf("未知设备应回 err.pair.notPaired，得到 %v", err)
+	}
+	svc.disc = discovery.New(nil, discovery.Options{OwnID: "本机"})
+	if _, err := svc.RemoteListDirs(nodeID, ""); !errors.Is(err, ErrDeviceOffline) {
+		t.Fatalf("离线设备应回 err.device.offline，得到 %v", err)
 	}
 }

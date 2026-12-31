@@ -34,6 +34,8 @@ func mapRemoteSettingsError(err error) error {
 		settings.ErrRemoteDenied,
 		settings.ErrNotFollow,
 		settings.ErrFieldNotAllowed,
+		settings.ErrRemoteNoSuchDir,
+		settings.ErrRemoteNotDir,
 		pair.ErrPairPermissionDenied,
 		pair.ErrLineTooLarge,
 	}
@@ -112,4 +114,31 @@ func (s *LanlinkService) RemoteSetSettings(node string, patch map[string]any) er
 		return mapRemoteSettingsError(err)
 	}
 	return nil
+}
+
+// RemoteListDirs 列出设备 node 上的一个目录（可信通道 settings.listDir）。
+//
+// 只回子目录名与路径信息，不回文件名、大小、内容；path 空 = 对方家目录。
+// 两道门与远端读写设置相同（对方操作权限禁止 / 配置修改权限不是跟随即回绝）；
+// 路径不存在回 err.remote.noSuchDir，不是目录回 err.remote.notDir。
+func (s *LanlinkService) RemoteListDirs(node, path string) (settings.DirListing, error) {
+	peer, err := s.remoteSettingsPeer(node)
+	if err != nil {
+		return settings.DirListing{}, err
+	}
+	body, err := json.Marshal(map[string]any{"path": path})
+	if err != nil {
+		return settings.DirListing{}, fmt.Errorf("序列化列目录请求失败：%w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), remoteSettingsTimeout)
+	defer cancel()
+	resp, err := pair.Call(ctx, peer.Addr, s.ident, peer, pair.Request{Op: settings.OpListDir, Body: body})
+	if err != nil {
+		return settings.DirListing{}, mapRemoteSettingsError(err)
+	}
+	var out settings.DirListing
+	if err := json.Unmarshal(resp.Body, &out); err != nil {
+		return settings.DirListing{}, fmt.Errorf("解析列目录结果失败：%w", err)
+	}
+	return out, nil
 }
