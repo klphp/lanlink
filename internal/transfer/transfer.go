@@ -103,6 +103,9 @@ type reply struct {
 	// Name 接收方最终落盘的文件名（同名时会改名为 name (1).ext）。
 	Name  string `json:"name,omitempty"`
 	Bytes int64  `json:"bytes"`
+	// Duplicate 接收目录里已有同样内容的文件，这次没有落盘（Name 是已有文件名）。
+	// 旧版本对端读到未知字段会忽略，不影响原有字段语义。
+	Duplicate bool `json:"duplicate,omitempty"`
 }
 
 // cleanName 清洗发送方报上来的文件名：只接受纯文件名，不接受任何路径。
