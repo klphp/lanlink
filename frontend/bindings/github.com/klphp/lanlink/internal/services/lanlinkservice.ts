@@ -138,10 +138,40 @@ export function EmitMountError(msg: string): $CancellablePromise<void> {
 }
 
 /**
+ * EmitRemoteSettingsChanged 某台设备的设置变了，通知窗口按设备 ID 重拉。
+ */
+export function EmitRemoteSettingsChanged(deviceID: string): $CancellablePromise<void> {
+    return $Call.ByID(3399263732, deviceID);
+}
+
+/**
+ * EmitScreenPermission 通知窗口：本机缺少屏幕录制授权，需要提示用户。
+ */
+export function EmitScreenPermission(): $CancellablePromise<void> {
+    return $Call.ByID(3365282500);
+}
+
+/**
+ * EmitSettingsChanged 本机设置变了，通知窗口重拉。
+ */
+export function EmitSettingsChanged(): $CancellablePromise<void> {
+    return $Call.ByID(3482438902);
+}
+
+/**
  * GetSettings 读本机设置（走 settings.Store，文件坏了由它报错，不重置）。
  */
 export function GetSettings(): $CancellablePromise<settings$0.Settings> {
     return $Call.ByID(1522594757);
+}
+
+/**
+ * GuideScreenPermission 同 GuideScreenPermission(svc)，作用于本机截屏服务。
+ * 供设置页开「允许截取本机屏幕」时调用：返回 false 表示还没授权，
+ * 界面据此提示「授权后请重启 LanLink」。
+ */
+export function GuideScreenPermission(): $CancellablePromise<boolean> {
+    return $Call.ByID(2303541375);
 }
 
 /**
@@ -186,6 +216,16 @@ export function McpTools(): $CancellablePromise<$models.McpTool[] | null> {
  */
 export function MyDevice(): $CancellablePromise<$models.MyDevice> {
     return $Call.ByID(2657142912);
+}
+
+/**
+ * NotifyPairedPeersSettingsChanged 本机设置 / 共享目录变了，通知每台已配对设备
+ * 「变了，去重拉一遍」（可信通道 settings.changed，只带本机设备 ID，不带字段）。
+ * 
+ * 只排去抖定时器，立即返回；发送在后台 goroutine，失败只记 warn。
+ */
+export function NotifyPairedPeersSettingsChanged(): $CancellablePromise<void> {
+    return $Call.ByID(1311686436);
 }
 
 /**
@@ -316,6 +356,10 @@ export function RemoteSetSettings(node: string, patch: { [_ in string]?: any } |
  * 对方操作权限为禁止回 err.shared.permissionDenied；配置修改权限不是跟随回
  * err.settings.notFollow；目录不在共享列表里回 err.shared.notShared；取值非法回
  * err.shared.badAccess。不增删目录。
+ * 
+ * 成功 / 被拒两条路径的事件口径与 RemoteSetSettings 对齐：成功时通知对方与本机
+ * 窗口重拉（对方那台已开着的共享目录面板要刷新）；被拒（操作权限禁止 / 配置修改
+ * 权限不是跟随）时也发一条按设备的重拉事件，让本机面板看得到「被拒」这件事。
  */
 export function RemoteSetSharedDirAccess(node: string, root: string, access: string): $CancellablePromise<void> {
     return $Call.ByID(2353150520, node, root, access);

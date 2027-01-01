@@ -35,6 +35,8 @@ var (
 //
 // configMode / opPermission 只能在本机改（放出去等于让对方给自己提权）；
 // autoStart 要动系统的开机注册，只在本地生效，同样不进白名单。
+// allowScreenCapture 是「允许截取本机屏幕」总开关，同样只能本机改：
+// 不进白名单，handleGet 的快照里也不含它（对方面板既看不到也改不了）。
 // screenshotFormat（固定 png）、clipboardLimit（固定 99）两项已经固定，
 // 不再允许远程改，同其他白名单外的键一样整单回 err.settings.fieldNotAllowed。
 var remoteWhitelist = map[string]bool{
@@ -163,7 +165,36 @@ func (s *RemoteService) handleGet(_ context.Context, _ json.RawMessage) (any, er
 	if err != nil {
 		return nil, errors.New("本机设置文件无法读取")
 	}
-	return cur, nil
+	return snapshotForRemote(cur), nil
+}
+
+// remoteSnapshot 远程 settings.get 回给对方的快照：字段名与 Settings 一致，
+// 但只含远程能读的那些项 —— 本机专属的 allowScreenCapture 不在里面。
+type remoteSnapshot struct {
+	ConfigMode       string `json:"configMode"`
+	OpPermission     string `json:"opPermission"`
+	ClipboardLimit   int    `json:"clipboardLimit"`
+	DeviceName       string `json:"deviceName"`
+	ReceiveDir       string `json:"receiveDir"`
+	ScreenshotDir    string `json:"screenshotDir"`
+	ScreenshotFormat string `json:"screenshotFormat"`
+	AutoStart        bool   `json:"autoStart"`
+	McpEnabled       bool   `json:"mcpEnabled"`
+}
+
+// snapshotForRemote 取远程可见的那份设置快照。
+func snapshotForRemote(s Settings) remoteSnapshot {
+	return remoteSnapshot{
+		ConfigMode:       s.ConfigMode,
+		OpPermission:     s.OpPermission,
+		ClipboardLimit:   s.ClipboardLimit,
+		DeviceName:       s.DeviceName,
+		ReceiveDir:       s.ReceiveDir,
+		ScreenshotDir:    s.ScreenshotDir,
+		ScreenshotFormat: s.ScreenshotFormat,
+		AutoStart:        s.AutoStart,
+		McpEnabled:       s.McpEnabled,
+	}
 }
 
 // setRequest settings.set 的请求负载：要改的字段（键为 settings 的 JSON 字段名）。

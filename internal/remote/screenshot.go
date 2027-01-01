@@ -206,9 +206,14 @@ func (s *Server) Register(srv *pair.Server) {
 }
 
 // checkPermission 按本机「操作权限」自动应答：禁止就拒绝并写清是谁被拒。
+// 另外本机设置里「允许截取本机屏幕」(allowScreenCapture) 关掉时，无论对方
+// 操作权限如何，一律回 err.screenshot.disabled —— 这是一道本机总闸。
 func (s *Server) checkPermission() error {
 	if strings.EqualFold(strings.TrimSpace(s.opPerm()), "deny") {
 		return fmt.Errorf("%w：对方设备（%s）的操作权限为禁止", screenshot.ErrPermissionDenied, s.name())
+	}
+	if s.svc != nil && !s.svc.CaptureAllowed() {
+		return fmt.Errorf("%w：本机已关闭「允许截取本机屏幕」", screenshot.ErrDisabled)
 	}
 	return nil
 }

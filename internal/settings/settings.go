@@ -86,6 +86,10 @@ type Settings struct {
 	// McpEnabled MCP 回环入口开关（默认开）。和别的设置一样能本机 / 远程改，
 	// 改完落盘，重启后按它决定是否启动 MCP 入口。
 	McpEnabled bool `json:"mcpEnabled"`
+	// AllowScreenCapture 允许对方设备截取本机屏幕（默认开）。关掉后本机
+	// 处理 screen.capture / screen.displays 一律拒绝（err.screenshot.disabled）。
+	// 只能在本机改：不进远程设置白名单，远程 settings.get 的快照里也不含它。
+	AllowScreenCapture bool `json:"allowScreenCapture"`
 }
 
 // Default 默认值。文件或键不存在时用它填充。
@@ -94,15 +98,16 @@ type Settings struct {
 // 其它平台用 ~/Library/Application Support/lanlink/screenshots。
 func Default() Settings {
 	return Settings{
-		ConfigMode:       ConfigModeLocal,
-		OpPermission:     OpPermissionAllow,
-		ClipboardLimit:   FixedClipboardLimit,
-		DeviceName:       "",
-		ReceiveDir:       DefaultReceiveDir(),
-		ScreenshotDir:    DefaultScreenshotDir(),
-		ScreenshotFormat: FixedScreenshotFormat,
-		AutoStart:        false,
-		McpEnabled:       true,
+		ConfigMode:         ConfigModeLocal,
+		OpPermission:       OpPermissionAllow,
+		ClipboardLimit:     FixedClipboardLimit,
+		DeviceName:         "",
+		ReceiveDir:         DefaultReceiveDir(),
+		ScreenshotDir:      DefaultScreenshotDir(),
+		ScreenshotFormat:   FixedScreenshotFormat,
+		AutoStart:          false,
+		McpEnabled:         true,
+		AllowScreenCapture: true,
 	}
 }
 
@@ -160,15 +165,16 @@ func isLegacyMacScreenshotDir(goos, v string) bool {
 
 // knownKeys 已知字段表。不在表里的键读进来存 extras、写回去原样带上。
 var knownKeys = map[string]bool{
-	"configMode":       true,
-	"opPermission":     true,
-	"clipboardLimit":   true,
-	"deviceName":       true,
-	"receiveDir":       true,
-	"screenshotDir":    true,
-	"screenshotFormat": true,
-	"autoStart":        true,
-	"mcpEnabled":       true,
+	"configMode":         true,
+	"opPermission":       true,
+	"clipboardLimit":     true,
+	"deviceName":         true,
+	"receiveDir":         true,
+	"screenshotDir":      true,
+	"screenshotFormat":   true,
+	"autoStart":          true,
+	"mcpEnabled":         true,
+	"allowScreenCapture": true,
 }
 
 // parsed 一次解析的结果：已知字段（缺的填默认值）+ 未知字段原文。
@@ -235,6 +241,11 @@ func parse(raw []byte) (parsed, error) {
 	if v, ok := top["mcpEnabled"]; ok {
 		if err := json.Unmarshal(v, &out.settings.McpEnabled); err != nil {
 			return out, fmt.Errorf("字段 mcpEnabled 的值不合法：%v", err)
+		}
+	}
+	if v, ok := top["allowScreenCapture"]; ok {
+		if err := json.Unmarshal(v, &out.settings.AllowScreenCapture); err != nil {
+			return out, fmt.Errorf("字段 allowScreenCapture 的值不合法：%v", err)
 		}
 	}
 
@@ -391,6 +402,9 @@ func encode(s Settings, extras map[string]json.RawMessage) ([]byte, error) {
 		return nil, err
 	}
 	if err := add("mcpEnabled", s.McpEnabled); err != nil {
+		return nil, err
+	}
+	if err := add("allowScreenCapture", s.AllowScreenCapture); err != nil {
 		return nil, err
 	}
 	raw, err := json.MarshalIndent(obj, "", "  ")

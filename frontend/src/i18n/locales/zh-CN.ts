@@ -308,4 +308,8 @@ export const zhCN: Record<string, string> = {
   "tray.controlError.permissionDenied": "缺少「辅助功能」授权，请在系统设置里勾选 LanLink",
   "tray.controlError.unsupported": "本机不支持键鼠控制",
   "err.input.permissionDenied": "缺少「辅助功能」授权，请在系统设置里勾选 LanLink。",
+  "err.screenshot.disabled": "本机已关闭「允许截取本机屏幕」",
+  "settings.local.allowScreenCapture": "允许截取本机屏幕",
+  "settings.local.allowScreenCaptureHint": "关掉后任何对方设备都无法查看本机屏幕",
+  "settings.local.screenPermissionNotice": "缺少「屏幕录制」授权：已在系统设置里打开对应面板，授权后请重启 LanLink。",
 };

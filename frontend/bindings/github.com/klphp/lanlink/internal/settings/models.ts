@@ -85,4 +85,11 @@ export interface Settings {
      * 改完落盘，重启后按它决定是否启动 MCP 入口。
      */
     "mcpEnabled": boolean;
+
+    /**
+     * AllowScreenCapture 允许对方设备截取本机屏幕（默认开）。关掉后本机
+     * 处理 screen.capture / screen.displays 一律拒绝（err.screenshot.disabled）。
+     * 只能在本机改：不进远程设置白名单，远程 settings.get 的快照里也不含它。
+     */
+    "allowScreenCapture": boolean;
 }

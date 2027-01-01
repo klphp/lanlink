@@ -375,3 +375,52 @@ func TestFormatFixedToPNGDespiteLegacySetting(t *testing.T) {
 		t.Fatalf("落盘扩展名应为 .png，实际 %s", p)
 	}
 }
+
+// TestScreenCaptureDisabled 本机设置关掉「允许截取本机屏幕」后，
+// screen.displays / screen.capture 都回 err.screenshot.disabled；
+// 默认开着时不回归。
+func TestScreenCaptureDisabled(t *testing.T) {
+	dir := t.TempDir()
+	st, err := settings.New(dir)
+	if err != nil {
+		t.Fatalf("settings.New: %v", err)
+	}
+	be := &fakeBackend{perm: true, displays: []screenshot.Display{{ID: "1", Name: "Main", Primary: true, Width: 100, Height: 100}}, grab: func(string) (*image.RGBA, error) { return okImage(), nil }}
+	svc := screenshot.New(screenshot.Options{
+		Settings: st,
+		Backend:  be,
+		Dir:      func() string { return t.TempDir() },
+		Logger:   slog.New(slog.NewTextHandler(discard{}, nil)),
+	})
+	srv := NewServer(ServerOptions{
+		Service: svc,
+		Name:    func() string { return "Alex-MacBook" },
+		OpPerm:  func() string { return "allow" },
+		Logger:  slog.New(slog.NewTextHandler(discard{}, nil)),
+	})
+
+	// 默认开启：displays 正常返回。
+	out, err := srv.handleDisplays(context.Background(), nil)
+	if err != nil {
+		t.Fatalf("默认开着时 displays 不该失败：%v", err)
+	}
+	if dr, ok := out.(displaysResp); !ok || len(dr.Displays) == 0 {
+		t.Fatalf("默认开着时应列出显示器，得到 %#v", out)
+	}
+
+	// 关掉总闸。
+	if _, err := st.Patch(func(cur *settings.Settings) error {
+		cur.AllowScreenCapture = false
+		return nil
+	}); err != nil {
+		t.Fatalf("Patch: %v", err)
+	}
+
+	if _, err := srv.handleDisplays(context.Background(), nil); !errors.Is(err, screenshot.ErrDisabled) {
+		t.Fatalf("关闭后 displays 应回 err.screenshot.disabled，得到 %v", err)
+	}
+	_, err = srv.handleCapture(context.Background(), mustJSON(t, payload{Phase: phaseBegin, DisplayID: "1"}))
+	if !errors.Is(err, screenshot.ErrDisabled) {
+		t.Fatalf("关闭后 capture 应回 err.screenshot.disabled，得到 %v", err)
+	}
+}

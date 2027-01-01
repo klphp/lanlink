@@ -300,4 +300,8 @@ export const enUS: Record<string, string> = {
   "tray.controlError.permissionDenied": "Accessibility permission is missing — tick LanLink in System Settings",
   "tray.controlError.unsupported": "Remote control isn't supported on this computer",
   "err.input.permissionDenied": "Accessibility permission is missing — tick LanLink in System Settings, then restart the app.",
+  "err.screenshot.disabled": "Screen capture is turned off on this device",
+  "settings.local.allowScreenCapture": "Allow screen capture",
+  "settings.local.allowScreenCaptureHint": "When off, other devices cannot view this device's screen",
+  "settings.local.screenPermissionNotice": "Screen Recording permission is missing. We opened the matching pane in System Settings; please restart LanLink after granting it.",
 };
