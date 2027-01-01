@@ -88,6 +88,27 @@ type Store struct {
 	haveFile bool
 	modTime  time.Time
 	size     int64
+
+	// onChange 写入成功后的回调（锁外调用）；空 = 不通知。
+	onChange func()
+}
+
+// SetOnChange 设置「写入成功后」的回调。回调在锁外执行，里面可以放心调
+// List 等方法，不会自锁。传 nil 取消回调。
+func (s *Store) SetOnChange(fn func()) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
+// fireChange 取当前回调并在锁外调用它。调用方必须先释放 s.mu。
+func (s *Store) fireChange() {
+	s.mu.Lock()
+	fn := s.onChange
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // New 构造目录表。dir 传空时用 os.UserConfigDir()/lanlink。
@@ -129,6 +150,14 @@ func (s *Store) List() ([]Entry, error) {
 
 // Add 新增一条共享目录。目录必须存在且是目录；重复路径报错。
 func (s *Store) Add(p, access string) error {
+	if err := s.addLocked(p, access); err != nil {
+		return err
+	}
+	s.fireChange() // 锁外回调
+	return nil
+}
+
+func (s *Store) addLocked(p, access string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clean, err := normalizePath(p)
@@ -166,6 +195,14 @@ func (s *Store) Add(p, access string) error {
 
 // SetAccess 改一条共享目录的权限。路径必须已登记。
 func (s *Store) SetAccess(p, access string) error {
+	if err := s.setAccessLocked(p, access); err != nil {
+		return err
+	}
+	s.fireChange() // 锁外回调
+	return nil
+}
+
+func (s *Store) setAccessLocked(p, access string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clean, err := normalizePath(p)
@@ -195,6 +232,14 @@ func (s *Store) SetAccess(p, access string) error {
 
 // Remove 删掉一条共享目录。路径必须已登记。
 func (s *Store) Remove(p string) error {
+	if err := s.removeLocked(p); err != nil {
+		return err
+	}
+	s.fireChange() // 锁外回调
+	return nil
+}
+
+func (s *Store) removeLocked(p string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clean, err := normalizePath(p)

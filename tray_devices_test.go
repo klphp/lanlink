@@ -103,3 +103,51 @@ func TestTrayModelKeyChangesWithOnline(t *testing.T) {
 		t.Fatal("同一在线态指纹应相同")
 	}
 }
+
+// 指纹要覆盖可变模型部分（共享目录 / 截图目录 / 剪贴板可用 / 控制模式与错误文本），
+// 作为「漏通知」时的兜底；顺序变化不算变化。
+func TestTrayModelKeyCoversMutableModel(t *testing.T) {
+	base := tray.Model{
+		OnlineCount:      1,
+		Devices:          []tray.Device{{ID: "a", Name: "DESKTOP", Online: true}},
+		SharedDirs:       []string{"/work", "/docs"},
+		ScreenshotDir:    "/shots",
+		ClipboardEnabled: true,
+		ControlModes:     map[string]string{"a": "键盘控制"},
+		ControlError:     "",
+	}
+	cases := []struct {
+		name string
+		mut  func(*tray.Model)
+	}{
+		{"共享目录增一条", func(m *tray.Model) { m.SharedDirs = append(m.SharedDirs, "/new") }},
+		{"共享目录路径改掉", func(m *tray.Model) { m.SharedDirs = []string{"/docs", "/work2"} }},
+		{"截图目录变了", func(m *tray.Model) { m.ScreenshotDir = "/shots2" }},
+		{"剪贴板开关变了", func(m *tray.Model) { m.ClipboardEnabled = false }},
+		{"控制模式变了", func(m *tray.Model) { m.ControlModes = map[string]string{"a": "鼠标控制"} }},
+		{"控制模式多一台", func(m *tray.Model) {
+			m.ControlModes = map[string]string{"a": "键盘控制", "b": "鼠标控制"}
+		}},
+		{"控制错误文本变了", func(m *tray.Model) { m.ControlError = "没有权限" }},
+	}
+	baseKey := trayModelKey(base)
+	for _, c := range cases {
+		m := base
+		m.ControlModes = map[string]string{}
+		for k, v := range base.ControlModes {
+			m.ControlModes[k] = v
+		}
+		m.SharedDirs = append([]string(nil), base.SharedDirs...)
+		c.mut(&m)
+		if trayModelKey(m) == baseKey {
+			t.Errorf("%s：指纹应变化，否则周期刷新不会重画菜单", c.name)
+		}
+	}
+
+	// 顺序不同、内容相同：指纹必须一样（免得无故重建菜单）。
+	reordered := base
+	reordered.SharedDirs = []string{"/docs", "/work"}
+	if trayModelKey(reordered) != baseKey {
+		t.Fatal("共享目录顺序变了但内容相同，指纹应相同")
+	}
+}

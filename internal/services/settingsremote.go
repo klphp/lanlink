@@ -3,7 +3,9 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -112,9 +114,36 @@ func (s *LanlinkService) RemoteSetSettings(node string, patch map[string]any) er
 	ctx, cancel := context.WithTimeout(context.Background(), remoteSettingsTimeout)
 	defer cancel()
 	if _, err := pair.Call(ctx, peer.Addr, s.ident, peer, pair.Request{Op: settings.OpSet, Body: body}); err != nil {
-		return mapRemoteSettingsError(err)
+		werr := mapRemoteSettingsError(err)
+		// 对方操作权限为禁止：本机面板与托盘也要立刻跟着重画（它的设置没变，
+		// 但「被拒」这件事本机要看得到）。
+		if errors.Is(werr, settings.ErrRemoteDenied) {
+			s.EmitRemoteSettingsChanged(peer.ID)
+		}
+		return werr
 	}
+	// 改成功：通知对端本机面板重拉（只带设备 ID，不传字段），再通知本机窗口。
+	s.notifyPeerSettingsChanged(peer)
+	s.EmitRemoteSettingsChanged(peer.ID)
+	s.EmitSettingsChanged()
 	return nil
+}
+
+// notifyPeerSettingsChanged 改完对端设置后给对方发一条 settings.changed：
+// 请求只带本机设备 ID，让对方去本地重拉；失败只记 warn，不影响本次修改结果。
+func (s *LanlinkService) notifyPeerSettingsChanged(peer pair.Peer) {
+	if s == nil || s.ident == nil {
+		return
+	}
+	body, err := json.Marshal(map[string]string{"id": s.ident.ID})
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), remoteSettingsTimeout)
+	defer cancel()
+	if _, err := pair.Call(ctx, peer.Addr, s.ident, peer, pair.Request{Op: settings.OpChanged, Body: body}); err != nil {
+		slog.Warn("通知对方设置已变失败（对方界面可能未及时刷新）", "device", peer.ID, "err", err)
+	}
 }
 
 // RemoteListDirs 列出设备 node 上的一个目录（可信通道 settings.listDir）。
