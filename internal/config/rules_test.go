@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -74,19 +75,46 @@ func TestUpdateConfigIsCompleteWhenEnabled(t *testing.T) {
 	}
 }
 
-// 规则 5（耦合性指标）：每个可选功能都必须有自己的开关字段。
+// i18n 例外名单：模板不变量是「可选功能默认关、不自带副作用」，但已登记在
+// 此的仓库（模块路径 → 理由）显式开了 i18n，属有意例外，不因此放宽断言。
+var i18nEnabledExceptions = map[string]string{
+	"github.com/klphp/lanlink": "开源应用，英文用户需要多语言（中英双语界面 + 托盘文案）",
+}
+
+// modulePath 读 go.mod 的 module 行（判断是不是登记过的例外仓库）。
+func modulePath(t *testing.T) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "go.mod"))
+	if err != nil {
+		t.Fatalf("读不到 go.mod: %v", err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if strings.HasPrefix(line, "module ") {
+			return strings.TrimSpace(strings.TrimPrefix(line, "module "))
+		}
+	}
+	t.Fatal("go.mod 里找不到 module 行")
+	return ""
+}
+
+// 规则 5（耦合性指标）：每个可选功能都必须有自己的开关字段，且模板默认值
+// 必须是「不产生副作用」—— 想用哪个功能由使用方显式打开。
 // 这条测的是"能不能只靠配置关掉一个功能"——字段存在且默认值明确。
 func TestOptionalFeaturesHaveSwitches(t *testing.T) {
 	cfg := loadShipped(t)
 
-	// 模板默认值必须是"不产生副作用"：想用哪个功能，由使用方显式打开。
-	// update / ai 的默认值应为 false：模板不应自带副作用。
-	//
-	// i18n 是例外：模板默认关，但本项目（开源、英文用户要用）明确需要多语言，
-	// 所以 app.yaml 显式开了 enabled: true。这里只校验「开了就配全」，
-	// 由上面的 TestI18nConfigIsSane 守着。
-	if cfg.I18n.Enabled && len(cfg.I18n.Locales) == 0 {
-		t.Error("i18n 开着但 locales 为空：界面没有可切换的语言")
+	// i18n 的模板默认值必须是 false。本项目（开源、英文用户要用）显式开了
+	// enabled: true —— 那是登记在 i18nEnabledExceptions 里的例外，不是把断言
+	// 放宽；没登记的仓库开着就是错。
+	if cfg.I18n.Enabled {
+		mod := modulePath(t)
+		if _, ok := i18nEnabledExceptions[mod]; !ok {
+			t.Errorf("i18n 默认应为 false（模板不应自带副作用）：%s 未登记在例外名单", mod)
+		}
+		// 开着就必须配全，否则界面没有可切换的语言（TestI18nConfigIsSane 也守这条）。
+		if len(cfg.I18n.Locales) == 0 {
+			t.Error("i18n 开着但 locales 为空：界面没有可切换的语言")
+		}
 	}
 	if cfg.Update.Enabled {
 		t.Error("update 默认应为 false：没有仓库时开着只会报错")

@@ -303,4 +303,9 @@ export const zhCN: Record<string, string> = {
   "tray.controlMode.mouse": "鼠标控制",
   "tray.controlMode.both": "键鼠控制",
   "tray.controlMode.off": "关闭",
+  "tray.displayFormat": "显示器 %s",
+  "tray.primarySuffix": "（主屏）",
+  "tray.controlError.permissionDenied": "缺少「辅助功能」授权，请在系统设置里勾选 LanLink",
+  "tray.controlError.unsupported": "本机不支持键鼠控制",
+  "err.input.permissionDenied": "缺少「辅助功能」授权，请在系统设置里勾选 LanLink。",
 };

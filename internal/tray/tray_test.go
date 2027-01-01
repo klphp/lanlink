@@ -585,8 +585,11 @@ func TestBuildMenuControlErrorLine(t *testing.T) {
 	if withErr[1].IsStatus == false || withErr[1].Enabled {
 		t.Errorf("原因行应为不可点的状态行：%+v", withErr[1])
 	}
-	if !strings.Contains(withErr[1].Label, ControlErrorFormat) || !strings.Contains(withErr[1].Label, "err.input.permissionDenied") {
+	if !strings.Contains(withErr[1].Label, ControlErrorFormat) || !strings.Contains(withErr[1].Label, "辅助功能") {
 		t.Errorf("原因行文案不对：%q", withErr[1].Label)
+	}
+	if strings.Contains(withErr[1].Label, "err.input.permissionDenied") {
+		t.Errorf("原因行不应露出键名：%q", withErr[1].Label)
 	}
 	// 去掉原因行之后其余项与不带原因时逐项一致（顺序不受影响）。
 	rest := append([]Item{}, withErr[:1]...)

@@ -26,6 +26,8 @@ const messages = reactive<Record<string, Record<string, string>>>({
 });
 
 const locale = ref("zh-CN");
+/** 最近一次成功推给后端的语言（同一语言不重复推，避免多窗口各写一次 locale.json）。 */
+let pushedLocale = "";
 const enabled = ref(false);
 const available = ref<string[]>(["zh-CN"]);
 let fallback = "zh-CN";
@@ -112,6 +114,8 @@ export async function setLocale(l: string): Promise<void> {
  * 失败只告警：托盘退回中文默认文案，不该挡住界面。
  */
 async function pushLocaleToBackend(): Promise<void> {
+  // 多个窗口挂载都会走初始化：语言没变就不必再写一次 locale.json、重建托盘。
+  if (pushedLocale === locale.value) return;
   const dict = messages[locale.value] ?? {};
   const labels: Record<string, string> = {};
   for (const [k, v] of Object.entries(dict)) {
@@ -122,8 +126,9 @@ async function pushLocaleToBackend(): Promise<void> {
       "../../bindings/github.com/klphp/lanlink/internal/services"
     );
     await AppService.SetLocale(locale.value, labels);
+    pushedLocale = locale.value;
   } catch (e) {
-    console.warn("[i18n] 同步语言到后端失败（托盘将用默认中文文案）", e);
+    console.warn("[i18n] 同步语言到后端失败（托盘将用默认文案）", e);
   }
 }
 

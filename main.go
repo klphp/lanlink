@@ -716,7 +716,12 @@ func main() {
 	// 立刻按新语言重建托盘菜单 —— 走现成的 trayRefreshFn，不开常驻 goroutine。
 	appSvc := &services.AppService{Config: cfg, Server: srv}
 	appSvc.OnLocaleChange = func(locale string, labels map[string]string) {
-		tray.SetLabels(labels)
+		// 先把内置兜底底稿换成新语言（labels 缺键或为空时不至于退回中文），
+		// 再用前端推来的译文覆盖。
+		tray.SetLocaleBase(locale)
+		if len(labels) > 0 {
+			tray.SetLabels(labels)
+		}
 		if trayRefreshFn != nil {
 			trayRefreshFn()
 		}
@@ -1109,10 +1114,10 @@ func main() {
 				for _, d := range ds {
 					label := d.Name
 					if label == "" {
-						label = fmt.Sprintf("显示器 %s", d.ID)
+						label = tray.SprintfLabel(tray.KeyDisplayFormat, d.ID)
 					}
 					if d.Primary {
-						label += "（主屏）"
+						label += tray.Label(tray.KeyPrimarySuffix)
 					}
 					label += fmt.Sprintf(" %dx%d", d.Width, d.Height)
 					items = append(items, tray.Display{ID: d.ID, Label: label})
@@ -1133,9 +1138,12 @@ func main() {
 		}
 	}
 
-	// 启动时先按上次的语言（locale.json / config 默认 / 系统语言）把托盘文案装好，
-	// 再建托盘 —— 托盘常驻、从没开过窗口时也不能退回中文。
-	if st := services.LoadLocaleState(appSvc.LocaleDir); st.Locale != "" {
+	// 启动时先按 resolveLocale() 的结果装上内置兜底文案（中文系统中文、其它
+	// 英文），再用 locale.json 里前端上次推来的译文覆盖 —— 首次安装、
+	// locale.json 还不存在、窗口也还没开过时，托盘也按系统语言显示，
+	// 不会退回中文。
+	tray.SetLocaleBase(appSvc.CurrentLocale())
+	if st := services.LoadLocaleState(appSvc.LocaleDir); st.Locale != "" && len(st.Labels) > 0 {
 		tray.SetLabels(st.Labels)
 	}
 	trayApp = tray.New(app, buildTrayModel())

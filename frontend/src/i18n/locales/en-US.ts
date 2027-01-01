@@ -295,4 +295,9 @@ export const enUS: Record<string, string> = {
   "tray.controlMode.mouse": "Mouse control",
   "tray.controlMode.both": "Keyboard & mouse",
   "tray.controlMode.off": "Off",
+  "tray.displayFormat": "Display %s",
+  "tray.primarySuffix": " (primary)",
+  "tray.controlError.permissionDenied": "Accessibility permission is missing — tick LanLink in System Settings",
+  "tray.controlError.unsupported": "Remote control isn't supported on this computer",
+  "err.input.permissionDenied": "Accessibility permission is missing — tick LanLink in System Settings, then restart the app.",
 };
