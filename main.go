@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -864,7 +865,10 @@ func main() {
 		controlModes = map[string]string{}
 		// controlError 最近一次「键鼠控制未开始」的原因（空 = 没有失败）；托盘状态行显示它。
 		controlError = ""
-		trayMu       sync.Mutex
+		// controlErrorLocal 该原因是否属于「本机缺辅助功能授权」：只有这种失败
+		// 托盘原因行才可点（点了开系统设置）；对方操作权限禁止等其它原因不可点。
+		controlErrorLocal bool
+		trayMu            sync.Mutex
 		// trayStopCh / stopTrayRefresh 停掉托盘周期刷新（OnQuit 里调用，声明提前）。
 		trayStopCh      = make(chan struct{})
 		trayStopOnce    sync.Once
@@ -967,6 +971,7 @@ func main() {
 			controlCopy[k] = v
 		}
 		ctrlErr := controlError
+		ctrlErrLocal := controlErrorLocal
 		trayMu.Unlock()
 		// 截图保存目录：settings 里是 ~/ 写法，展开成绝对路径给「打开截图保存目录」用。
 		var screenshotDir string
@@ -986,6 +991,9 @@ func main() {
 			// 剪贴板窗口是否可用：以剪贴板历史存储是否真的建成为准（构造失败时
 			// 菜单项应置灰，不能写死 true 让用户点了没反应）。
 			ClipboardEnabled: svcClip != nil,
+			// 只有「本机缺辅助功能授权」这类失败才把原因行做成可点（点了开系统设置）；
+			// 对方操作权限为禁止、平台不支持等失败返回 nil，仍是不可点的状态行。
+			OnOpenAccessibility: accessibilityRowAction(ctrlErrLocal),
 			OnSendFiles: func(device string) {
 				// 托盘回调跑在主线程：这里立刻返回，整段流程放 goroutine 里。
 				// 以前在这一层用 time.Sleep 轮询等窗口出现，把主线程堵死、窗口
@@ -1022,6 +1030,7 @@ func main() {
 					trayMu.Lock()
 					clearControlByID(dev.ID)
 					controlError = ""
+					controlErrorLocal = false
 					trayMu.Unlock()
 					lanlinkSvc.StopControl()
 					slog.Info("键鼠控制已关闭", "device", dev.Name)
@@ -1030,11 +1039,21 @@ func main() {
 					}
 					return
 				}
+				// 键鼠控制的平台权限引导（macOS「辅助功能」授权）在 control_permission.go。
 				// 先把控制真正开起来（采集本机键鼠 → input.event），成功才打勾。
 				if err := lanlinkSvc.StartControl(dev.ID, mode); err != nil {
 					slog.Warn("键鼠控制未开始", "device", dev.Name, "mode", mode, "err", err)
+					// 只有本机缺「辅助功能」授权才引导（弹系统授权对话框 + 把系统
+					// 设置的辅助功能面板拉到前台，10 秒内重复失败只触发一次，放
+					// goroutine 不堵托盘主线程）。对方操作权限禁止用的是同一个
+					// err.input.permissionDenied，但不是本机缺授权，不引导。
+					localPerm := errors.Is(err, input.ErrLocalPermission)
+					if localPerm {
+						triggerAccessibilityGuidance()
+					}
 					trayMu.Lock()
 					controlError = err.Error()
+					controlErrorLocal = localPerm
 					clearControlByID(dev.ID)
 					trayMu.Unlock()
 					if trayRefreshFn != nil {
@@ -1045,6 +1064,7 @@ func main() {
 				trayMu.Lock()
 				controlModes[dev.ID] = mode
 				controlError = ""
+				controlErrorLocal = false
 				trayMu.Unlock()
 				if trayRefreshFn != nil {
 					trayRefreshFn()
@@ -1230,6 +1250,8 @@ func main() {
 		clearControlByID(st.DeviceID)
 		if st.LastError != "" {
 			controlError = st.LastError
+			// 采集中途因本机缺授权中止时原因行也可点（文案带 PermissionHint）。
+			controlErrorLocal = strings.Contains(st.LastError, input.PermissionHint)
 		}
 		trayMu.Unlock()
 		if trayRefreshFn != nil {

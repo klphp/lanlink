@@ -265,6 +265,9 @@ export const enUS: Record<string, string> = {
 
   "controlStop.stopButton": "Stop control",
   "err.input.stopped": "The other device stopped accepting remote control on this computer.",
+  "err.input.unsupported": "Remote keyboard/mouse control isn't supported on this platform.",
+  "err.input.invalidArgument": "Invalid keyboard/mouse event argument.",
+  "err.input.injectFailed": "Failed to inject the keyboard/mouse event.",
 
   "about.title": "About",
   "about.version": "Version",

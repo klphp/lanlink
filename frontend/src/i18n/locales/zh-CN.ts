@@ -273,6 +273,9 @@ export const zhCN: Record<string, string> = {
 
   "controlStop.stopButton": "停止控制",
   "err.input.stopped": "对方已在本机停止接受远程控制。",
+  "err.input.unsupported": "本平台不支持远程键鼠控制。",
+  "err.input.invalidArgument": "键鼠事件参数不合法。",
+  "err.input.injectFailed": "注入键鼠事件失败。",
 
   "about.title": "关于",
   "about.version": "版本",

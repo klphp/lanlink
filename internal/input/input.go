@@ -29,6 +29,12 @@ import (
 var (
 	// ErrPermissionDenied 缺少「辅助功能」授权（或系统拒绝注入）。
 	ErrPermissionDenied = errors.New("err.input.permissionDenied")
+	// ErrLocalPermission 本机缺「辅助功能」授权（本地截图/注入后端没权限）。
+	// 它是 ErrPermissionDenied 的子类：errors.Is(err, ErrPermissionDenied) 仍
+	// 成立（既有判定不变），而 errors.Is(err, ErrLocalPermission) 只在「本机
+	// 缺授权」时为真 —— 对方设备操作权限为禁止用的也是 ErrPermissionDenied，
+	// 但那不该被当成需要去开本机系统设置。
+	ErrLocalPermission = fmt.Errorf("%w", ErrPermissionDenied)
 	// ErrUnsupported 当前平台不支持注入。
 	ErrUnsupported = errors.New("err.input.unsupported")
 	// ErrInvalidArgument 事件参数不合法（类型不认识、缺字段）。
@@ -185,7 +191,7 @@ func (s *Service) Inject(ev Event) error {
 		return fmt.Errorf("%w：%v", ErrInjectFailed, err)
 	}
 	if !ok {
-		return fmt.Errorf("%w：%s", ErrPermissionDenied, PermissionHint)
+		return fmt.Errorf("%w：%s", ErrLocalPermission, PermissionHint)
 	}
 	switch ev.Type {
 	case EventMove:

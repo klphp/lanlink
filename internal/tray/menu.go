@@ -96,7 +96,10 @@ type Model struct {
 	OnOpenSharedDir       func(dir string)
 	// OnControlDevice 选中某台设备 + 某种模式时触发（传设备 ID，模式取 ControlMode* 之一）。
 	OnControlDevice func(device string, mode string)
-	OnCaptureScreen func(device string)
+	// OnOpenAccessibility 打开系统「辅助功能」设置面板；仅 macOS 有值。
+	// 为 nil 时键鼠控制失败那行是普通状态行（不可点），有值时那行可点。
+	OnOpenAccessibility func()
+	OnCaptureScreen     func(device string)
 	// OnCaptureDisplay 选中某台设备的某块显示器时触发（二级菜单，传设备 ID 与显示器 ID）。
 	OnCaptureDisplay func(device string, displayID string)
 	OnSendFiles      func(device string) // 参数是设备 ID
@@ -148,12 +151,24 @@ func BuildMenu(m Model) []Item {
 	}
 	// 键鼠控制没起来时多一行原因（用户看得见，不只剩日志）。平时不出现，
 	// 菜单项顺序与原型逐项对齐不受影响。
+	//
+	// 有 OnOpenAccessibility（macOS）时这行可点，点了直接打开系统「辅助功能」
+	// 面板，省得用户自己找；没有该回调（Windows 等）就仍是不可点的状态行。
 	if m.ControlError != "" {
-		items = append(items, Item{
-			Label:    controlErrorLine(m.ControlError),
-			Enabled:  false,
-			IsStatus: true,
-		})
+		it := Item{
+			Label:   controlErrorLine(m.ControlError),
+			Enabled: false,
+		}
+		// 只有本机缺「辅助功能」授权时 main 才会传 OnOpenAccessibility（见
+		// main.go 的 accessibilityRowAction）：那时这行可点，点了直达系统设置；
+		// 对方操作权限禁止、平台不支持等其它失败原因仍是不可点的状态行。
+		if m.OnOpenAccessibility != nil {
+			it.Enabled = true
+			it.Action = m.OnOpenAccessibility
+		} else {
+			it.IsStatus = true
+		}
+		items = append(items, it)
 	}
 	return append(items, []Item{
 		Item{IsSeparator: true},
