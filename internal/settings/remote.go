@@ -16,6 +16,9 @@ import (
 const (
 	OpGet = "settings.get"
 	OpSet = "settings.set"
+	// OpChanged 对端通知「我的设置变了」：请求只带对方设备 ID，收到后本地重拉，
+	// 不照搬任何传来的字段。
+	OpChanged = "settings.changed"
 )
 
 // 远程设置错误码（对外即 err.settings.<名>）。
@@ -49,11 +52,13 @@ var remoteWhitelist = map[string]bool{
 //
 // 任一不满足即回可判定的错误码并记 warn，不读也不写 settings.json。
 type RemoteService struct {
-	store  *Store
-	opPerm func() string
-	log    *slog.Logger
-	onSet  func(Settings)
-	lister DirLister
+	store     *Store
+	opPerm    func() string
+	log       *slog.Logger
+	onSet     func(Settings)
+	onPeerChg func(string)
+	knownPeer func(string) bool
+	lister    DirLister
 }
 
 // RemoteServiceOptions 构造参数。
@@ -62,6 +67,10 @@ type RemoteServiceOptions struct {
 	OpPerm func() string
 	// OnApplied 远程改成功后的回调（主程序拿它把剪贴板条数等即时生效）；可为 nil。
 	OnApplied func(Settings)
+	// OnPeerChanged 收到 settings.changed 时回调（参数是发来通知的对方设备 ID）。
+	OnPeerChanged func(deviceID string)
+	// KnownPeer 判断上报的设备 ID 是否已配对（nil = 不额外校验，仅靠 TLS 层）。
+	KnownPeer func(id string) bool
 	// Lister 列目录实现（settings.listDir 用）；零值走本机实际环境。
 	Lister DirLister
 	Logger *slog.Logger
@@ -74,12 +83,46 @@ func NewRemoteService(store *Store, opts RemoteServiceOptions) *RemoteService {
 		log = slog.Default()
 	}
 	return &RemoteService{
-		store:  store,
-		opPerm: opts.OpPerm,
-		log:    log,
-		onSet:  opts.OnApplied,
-		lister: opts.Lister,
+		store:     store,
+		opPerm:    opts.OpPerm,
+		log:       log,
+		onSet:     opts.OnApplied,
+		onPeerChg: opts.OnPeerChanged,
+		knownPeer: opts.KnownPeer,
+		lister:    opts.Lister,
 	}
+}
+
+// changedRequest settings.changed 的请求负载：只带发来通知的设备 ID。
+// 不带任何设置值 —— 收方只拿它当「变了，去重拉一遍」的提示。
+type changedRequest struct {
+	ID string `json:"id"`
+}
+
+// handleChanged 对端改完自己的设置后发来的通知。
+//
+// 来源可信度由传输层保证：可信通道的 TLS 握手已经用 peers.json 里的公钥拒绝
+// 未配对客户端（见 pair.serverTLSConfig）。这里再按惯例核一遍上报的设备 ID
+// 必须是已配对设备（KnownPeer），未知 ID 只记 warn 不触发通知。
+func (s *RemoteService) handleChanged(_ context.Context, body json.RawMessage) (any, error) {
+	var req changedRequest
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &req); err != nil {
+			return nil, errors.New("请求不是合法 JSON")
+		}
+	}
+	id := strings.TrimSpace(req.ID)
+	if id == "" {
+		return nil, errors.New("缺少设备 ID")
+	}
+	if s.knownPeer != nil && !s.knownPeer(id) {
+		s.log.Warn("收到未知设备的设置变更通知，已忽略", "device", id)
+		return nil, errors.New("未知设备")
+	}
+	if s.onPeerChg != nil {
+		s.onPeerChg(id)
+	}
+	return map[string]bool{"ok": true}, nil
 }
 
 // Register 把 settings.get / settings.set / settings.listDir 挂到可信通道服务端上。
@@ -89,6 +132,7 @@ func (s *RemoteService) Register(srv *pair.Server) {
 	}
 	srv.Handle(OpGet, s.handleGet)
 	srv.Handle(OpSet, s.handleSet)
+	srv.Handle(OpChanged, s.handleChanged)
 	srv.Handle(OpListDir, s.handleListDir)
 }
 

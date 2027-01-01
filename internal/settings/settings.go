@@ -418,6 +418,27 @@ type Store struct {
 	haveFile bool
 	modTime  time.Time
 	size     int64
+
+	// onChange 写入成功后的回调（锁外调用）；空 = 不通知。
+	onChange func()
+}
+
+// SetOnChange 设置「写入成功后」的回调。回调在锁外执行，里面可以放心调
+// Get 等方法，不会自锁。传 nil 取消回调。
+func (s *Store) SetOnChange(fn func()) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
+// fireChange 取当前回调并在锁外调用它。调用方必须先释放 s.mu。
+func (s *Store) fireChange() {
+	s.mu.Lock()
+	fn := s.onChange
+	s.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 // New 构造 Store。dir 传空时用 os.UserConfigDir()/lanlink。
@@ -462,6 +483,14 @@ func (s *Store) Get() (Settings, error) {
 // 显式 Set 是调用方的主动写入：即使磁盘上当前的文件是坏的也会被覆盖——
 // 但覆盖前旧文件会先拷成 .bak，坏内容还能捡回来。
 func (s *Store) Set(v Settings) error {
+	if err := s.setLocked(v); err != nil {
+		return err
+	}
+	s.fireChange() // 锁外回调：回调里可能再调 Get / Patch
+	return nil
+}
+
+func (s *Store) setLocked(v Settings) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := validate(&v); err != nil {
@@ -483,6 +512,15 @@ func (s *Store) Set(v Settings) error {
 // 磁盘上的文件损坏时 Patch 不写盘（返回错误）—— 不能在读不懂用户文件的情况下
 // 拿默认值把它覆盖掉。
 func (s *Store) Patch(mutate func(*Settings) error) (Settings, error) {
+	next, err := s.patchLocked(mutate)
+	if err != nil {
+		return next, err
+	}
+	s.fireChange() // 锁外回调
+	return next, nil
+}
+
+func (s *Store) patchLocked(mutate func(*Settings) error) (Settings, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if mutate == nil {

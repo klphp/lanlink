@@ -119,6 +119,8 @@ func main() {
 		svcSharedStore *shared.Store
 		// 远程改到 mcpEnabled 时应用开关：lanlinkSvc 在后面才构造，先挂闭包变量。
 		applyMcpEnabled func(bool)
+		// notifyPeerSettingsChanged 对端发来 settings.changed：本地事件提示重拉。
+		notifyPeerSettingsChanged func(deviceID string)
 		// 受控态机（本机收到远程 input.event 时开浮窗、暂停注入）。
 		svcInputControl *input.Control
 		// controlWM 窗口管理器（application.New 之后才建），浮窗开关回调经它。
@@ -472,6 +474,22 @@ func main() {
 					if applyMcpEnabled != nil {
 						applyMcpEnabled(next.McpEnabled)
 					}
+					// 托盘重画与窗口通知由 settingsStore 的写入回调统一负责
+					// （handleSet 走的 Patch 已经触发过一次），这里不再重复触发。
+				},
+				// 对端改完自己的设置发来 settings.changed：只提示窗口重拉那台设备，
+				// 不照搬任何传来的字段。
+				OnPeerChanged: func(deviceID string) {
+					if notifyPeerSettingsChanged != nil {
+						notifyPeerSettingsChanged(deviceID)
+					}
+				},
+				KnownPeer: func(id string) bool {
+					if svcPeers == nil {
+						return false
+					}
+					_, ok := svcPeers.Get(id)
+					return ok
 				},
 				Logger: slog.Default(),
 			})
@@ -628,6 +646,8 @@ func main() {
 
 	// 界面门面：直接拿 main 里已经构造好的四层实例（不另开第二份 Store）。
 	lanlinkSvc := services.NewLanlinkService(settingsStore, svcDisc, svcClip, svcSyncer, svcSender, svcPeers)
+	// 对端改完设置发 settings.changed 过来：只发本地事件提示面板重拉那台设备。
+	notifyPeerSettingsChanged = lanlinkSvc.EmitRemoteSettingsChanged
 	// 远程改了 mcpEnabled 后立即启停 MCP 入口（开关已生效，写回由 SetMcpEnabled 负责）。
 	applyMcpEnabled = func(on bool) {
 		if lanlinkSvc.McpStatus().Enabled == on {
@@ -951,14 +971,16 @@ func main() {
 			}
 		}
 		return tray.Model{
-			OnlineCount:      online,
-			Devices:          devs,
-			RemoteShared:     trayRemoteCache.snapshot(),
-			SharedDirs:       sharedDirs,
-			ScreenshotDir:    screenshotDir,
-			ControlModes:     controlCopy,
-			ControlError:     ctrlErr,
-			ClipboardEnabled: true,
+			OnlineCount:   online,
+			Devices:       devs,
+			RemoteShared:  trayRemoteCache.snapshot(),
+			SharedDirs:    sharedDirs,
+			ScreenshotDir: screenshotDir,
+			ControlModes:  controlCopy,
+			ControlError:  ctrlErr,
+			// 剪贴板窗口是否可用：以剪贴板历史存储是否真的建成为准（构造失败时
+			// 菜单项应置灰，不能写死 true 让用户点了没反应）。
+			ClipboardEnabled: svcClip != nil,
 			OnSendFiles: func(device string) {
 				// 托盘回调跑在主线程：这里立刻返回，整段流程放 goroutine 里。
 				// 以前在这一层用 time.Sleep 轮询等窗口出现，把主线程堵死、窗口
@@ -1119,6 +1141,25 @@ func main() {
 	trayApp = tray.New(app, buildTrayModel())
 	traySetState = trayApp.SetState
 	trayRefreshFn = func() { trayApp.Refresh(buildTrayModel()) }
+
+	// 设置 / 共享目录写入成功后立刻重画托盘并发事件给窗口：
+	// 以前这两处没有任何回调，改了设置要等 5 秒周期刷新（而指纹里又不含
+	// 共享目录/截图目录），远程改完更是本机界面与托盘都不动。
+	// 回调都在各自 Store 的锁外执行，走现成的 trayRefreshFn，不新起 goroutine。
+	onLocalConfigChanged := func() {
+		if trayRefreshFn != nil {
+			trayRefreshFn()
+		}
+		if lanlinkSvc != nil {
+			lanlinkSvc.EmitSettingsChanged()
+		}
+	}
+	if settingsStore != nil {
+		settingsStore.SetOnChange(onLocalConfigChanged)
+	}
+	if svcSharedStore != nil {
+		svcSharedStore.SetOnChange(onLocalConfigChanged)
+	}
 
 	// 托盘在线状态的周期刷新：直连存活探测的结果不会主动推给托盘（探通只写进
 	// Liveness 的在线表），所以每 5 秒重算一次模型，发现「在线数/某台设备的在线

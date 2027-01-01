@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sort"
 	"time"
 
 	"github.com/klphp/lanlink/internal/pair"
@@ -59,18 +60,44 @@ func trayDeviceState(devices []services.Device, peers []pair.Peer, displays map[
 // 不把共享目录 / 控制模式等算进来：那些变了各自有回调即时刷新，混进来只会让
 // 定时器无故重建菜单。
 func trayModelKey(m tray.Model) string {
-	b := make([]byte, 0, 16+len(m.Devices)*8)
+	b := make([]byte, 0, 64+len(m.Devices)*8)
+	put := func(s string) {
+		b = append(b, byte(len(s)), byte(len(s)>>8))
+		b = append(b, s...)
+	}
 	b = append(b, byte(m.OnlineCount), byte(m.OnlineCount>>8))
 	for _, d := range m.Devices {
-		b = append(b, byte(len(d.ID)), byte(len(d.ID)>>8))
-		b = append(b, d.ID...)
-		b = append(b, byte(len(d.Name)), byte(len(d.Name)>>8))
-		b = append(b, d.Name...)
+		put(d.ID)
+		put(d.Name)
 		if d.Online {
 			b = append(b, 1)
 		} else {
 			b = append(b, 0)
 		}
 	}
+	// 可变模型部分（共享目录 / 截图目录 / 剪贴板可用 / 控制模式与错误文本）：
+	// 各家写操作后会回调即时刷新，算进来是漏通知时的兜底。集合先排序再进指纹，
+	// 避免同一份数据换个顺序就重画。
+	dirs := append([]string(nil), m.SharedDirs...)
+	sort.Strings(dirs)
+	for _, d := range dirs {
+		put(d)
+	}
+	put(m.ScreenshotDir)
+	if m.ClipboardEnabled {
+		b = append(b, 1)
+	} else {
+		b = append(b, 0)
+	}
+	ids := make([]string, 0, len(m.ControlModes))
+	for id := range m.ControlModes {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		put(id)
+		put(m.ControlModes[id])
+	}
+	put(m.ControlError)
 	return string(b)
 }
