@@ -54,10 +54,10 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 	cap := input.NewCapture(s.ctl.sampler, m, slog.Default())
 	okPerm, perr := cap.Permission()
 	if perr != nil {
-		return fmt.Errorf("%w：%v", input.ErrPermissionDenied, perr)
+		return fmt.Errorf("%w：%v", input.ErrLocalPermission, perr)
 	}
 	if !okPerm {
-		return fmt.Errorf("%w：%s", input.ErrPermissionDenied, input.PermissionHint)
+		return fmt.Errorf("%w：%s", input.ErrLocalPermission, input.PermissionHint)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

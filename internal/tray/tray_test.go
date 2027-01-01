@@ -600,3 +600,41 @@ func TestBuildMenuControlErrorLine(t *testing.T) {
 		}
 	}
 }
+
+// 有 OnOpenAccessibility（macOS）时，键鼠控制失败那行可点，点了走该回调；
+// 没有该回调时仍是不可点的状态行（Checkable 行为不回归）。
+func TestBuildMenuControlErrorLineClickableWithAccessibility(t *testing.T) {
+	clicked := 0
+	m := Model{
+		OnlineCount:         1,
+		ControlError:        "err.input.permissionDenied：请到 系统设置 → 隐私与安全性 → 辅助功能 里勾选 LanLink",
+		OnOpenAccessibility: func() { clicked++ },
+	}
+	items := BuildMenu(m)
+	if len(items) < 2 {
+		t.Fatalf("菜单项太少：%d", len(items))
+	}
+	row := items[1]
+	// 文案来自词条（main 的语言机制），不是把错误串原样摆上去。
+	if want := controlErrorLine("err.input.permissionDenied"); row.Label != want {
+		t.Errorf("原因行文案应走词条：got %q want %q", row.Label, want)
+	}
+	if !row.Enabled {
+		t.Errorf("有 OnOpenAccessibility 时原因行应可点：%+v", row)
+	}
+	if row.IsStatus {
+		t.Errorf("可点的原因行不应标 IsStatus：%+v", row)
+	}
+	if row.Action == nil {
+		t.Fatalf("原因行缺 Action")
+	}
+	row.Action()
+	if clicked != 1 {
+		t.Errorf("Action 应触发 OnOpenAccessibility 一次，实际 %d", clicked)
+	}
+	// 没有回调时退回不可点状态行。
+	items2 := BuildMenu(Model{OnlineCount: 1, ControlError: "err.input.permissionDenied"})
+	if items2[1].Enabled || !items2[1].IsStatus || items2[1].Action != nil {
+		t.Errorf("无回调时应为不可点状态行：%+v", items2[1])
+	}
+}

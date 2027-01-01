@@ -88,6 +88,12 @@ const (
 	ErrMountUnsupported Key = "err.mount.unsupported"
 	// ErrMountFailed 挂载对方共享目录失败（detail 是 Go 侧原始错误）。
 	ErrMountFailed Key = "err.mount.failed"
+
+	// 键鼠控制（internal/input 的哨兵错误）。这些键由后端发、前端翻。
+	ErrInputPermissionDenied Key = "err.input.permissionDenied"
+	ErrInputUnsupported      Key = "err.input.unsupported"
+	ErrInputInvalidArgument  Key = "err.input.invalidArgument"
+	ErrInputInjectFailed     Key = "err.input.injectFailed"
 )
 
 // All 全部键。测试与文档生成都从这里取，避免漏登记。
@@ -105,5 +111,9 @@ func All() []Key {
 		ErrCodeCheckFailed,
 		ErrMountUnsupported,
 		ErrMountFailed,
+		ErrInputPermissionDenied,
+		ErrInputUnsupported,
+		ErrInputInvalidArgument,
+		ErrInputInjectFailed,
 	}
 }
