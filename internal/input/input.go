@@ -43,6 +43,9 @@ var (
 	ErrInjectFailed = errors.New("err.input.injectFailed")
 	// ErrStopped 本机用户点了「停止控制」，暂停接受远程注入。
 	ErrStopped = errors.New("err.input.stopped")
+	// ErrSessionUnsupported 旧版本对端不认控制会话信令（unknown op）。
+	// 只是提示：浮窗退回空闲规则，不影响注入。
+	ErrSessionUnsupported = errors.New("err.input.sessionUnsupported")
 )
 
 // PermissionHint 辅助功能未授权时的指引（照抄到错误文案里）。
@@ -157,6 +160,22 @@ func New(opts Options) *Service {
 		log = slog.Default()
 	}
 	return &Service{be: be, log: log, control: opts.Control}
+}
+
+// sessionStart 控制方声明开始控制（受控态机进入控制会话）。
+func (s *Service) sessionStart() {
+	if s == nil || s.control == nil {
+		return
+	}
+	s.control.SessionStart()
+}
+
+// sessionStop 控制方声明停止控制（受控态机结束控制会话）。
+func (s *Service) sessionStop() {
+	if s == nil || s.control == nil {
+		return
+	}
+	s.control.SessionStop()
 }
 
 // allowRemote 远程注入前的受控态判定（nil 控制机 = 放行）。

@@ -15,6 +15,29 @@ import (
 // OpEvent 通道操作名：把一批键鼠事件注入到接收方。
 const OpEvent = "input.event"
 
+// 控制会话信令的操作名。
+//
+// 浮窗的生命周期以「一次控制会话」为准，而不是「3 秒内有没有事件」：控制方
+// StartControl 成功后发 session.start，StopControl（或采集协程自己退出）时发
+// session.stop。旧版本对端不认这两个 op（回 unknown op），发送方只记 warn 不
+// 挡控制启动；收不到信令的一侧退回 Control 里的空闲规则。
+const (
+	// OpSessionStart 控制方声明「开始控制」。
+	OpSessionStart = "input.session.start"
+	// OpSessionStop 控制方声明「停止控制」。
+	OpSessionStop = "input.session.stop"
+)
+
+// sessionRequest 会话信令的请求体（只带会话 id，便于两端日志对齐）。
+type sessionRequest struct {
+	ID string `json:"id,omitempty"`
+}
+
+// sessionResponse 会话信令的响应体。
+type sessionResponse struct {
+	OK bool `json:"ok"`
+}
+
 // maxEventsPerRequest 单次请求最多带多少条事件。
 //
 // 通道一行上限 32MB（internal/pair 的 maxLineBytes），一条事件几十字节，
@@ -73,6 +96,43 @@ func (s *Server) Register(srv *pair.Server) {
 		return
 	}
 	srv.Handle(OpEvent, s.handle)
+	srv.Handle(OpSessionStart, s.handleSessionStart)
+	srv.Handle(OpSessionStop, s.handleSessionStop)
+}
+
+// handleSessionStart 控制方声明开始控制：进入控制会话并保持浮窗。
+func (s *Server) handleSessionStart(ctx context.Context, body json.RawMessage) (any, error) {
+	if err := s.checkPermission(); err != nil {
+		return nil, err
+	}
+	if s.svc == nil {
+		return nil, fmt.Errorf("%w：本机注入服务不可用", ErrUnsupported)
+	}
+	var req sessionRequest
+	if len(body) > 0 {
+		// 只带会话 id；解析不出来也不影响「保持浮窗」这一件事。
+		_ = json.Unmarshal(body, &req)
+	}
+	s.svc.sessionStart()
+	s.log.Info("收到控制会话开始信令", "session", req.ID)
+	return sessionResponse{OK: true}, nil
+}
+
+// handleSessionStop 控制方声明停止控制：结束会话并关浮窗。
+func (s *Server) handleSessionStop(ctx context.Context, body json.RawMessage) (any, error) {
+	if err := s.checkPermission(); err != nil {
+		return nil, err
+	}
+	if s.svc == nil {
+		return nil, fmt.Errorf("%w：本机注入服务不可用", ErrUnsupported)
+	}
+	var req sessionRequest
+	if len(body) > 0 {
+		_ = json.Unmarshal(body, &req)
+	}
+	s.svc.sessionStop()
+	s.log.Info("收到控制会话结束信令", "session", req.ID)
+	return sessionResponse{OK: true}, nil
 }
 
 // checkPermission 按本机「操作权限」自动应答：禁止就拒绝并写清是谁被拒。
@@ -172,6 +232,43 @@ func (c *Client) Send(ctx context.Context, peer pair.Peer, events []Event) (int,
 		total += out.Applied
 	}
 	return total, nil
+}
+
+// SendSession 发一条控制会话信令（start=true 是 input.session.start，否则
+// input.session.stop）。
+//
+// 旧对端不认这个 op（回 unknown op）：返回 ErrSessionUnsupported，调用方只记
+// warn 不挡控制启动。其它错误原样返回。
+func (c *Client) SendSession(ctx context.Context, peer pair.Peer, sessionID string, start bool) error {
+	if c == nil || c.ident == nil {
+		return fmt.Errorf("%w：本机身份不可用", ErrUnsupported)
+	}
+	addr, err := remote.PeerAddr(peer)
+	if err != nil {
+		return err
+	}
+	op := OpSessionStart
+	if !start {
+		op = OpSessionStop
+	}
+	body, jerr := json.Marshal(sessionRequest{ID: sessionID})
+	if jerr != nil {
+		return fmt.Errorf("%w：%v", ErrInvalidArgument, jerr)
+	}
+	resp, cerr := pair.Call(ctx, addr, c.ident, peer, pair.Request{Op: op, Body: body})
+	if strings.TrimSpace(resp.Error) != "" {
+		if strings.Contains(resp.Error, "unknown op") {
+			return fmt.Errorf("%w：%s", ErrSessionUnsupported, resp.Error)
+		}
+		return remoteError(resp.Error)
+	}
+	if cerr != nil {
+		return cerr
+	}
+	if !resp.OK {
+		return errors.New("err.input.rejected")
+	}
+	return nil
 }
 
 // knownRemoteErrs 对方回来的错误文本按这些错误码前缀还原，保留 errors.Is 能力。
