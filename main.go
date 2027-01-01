@@ -1160,6 +1160,10 @@ func main() {
 		}
 		if lanlinkSvc != nil {
 			lanlinkSvc.EmitSettingsChanged()
+			// 本机主动改设置 / 共享目录也要告诉已配对设备：对方开着远程设置面板或
+			// 共享目录面板时靠这条 settings.changed 重拉。这里只排去抖定时器立即
+			// 返回（回调在 Store 锁外，但也不能同步调 pair.Call 卡住写盘路径）。
+			lanlinkSvc.NotifyPairedPeersSettingsChanged()
 		}
 	}
 	if settingsStore != nil {
