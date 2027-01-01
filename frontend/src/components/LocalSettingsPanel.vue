@@ -30,14 +30,23 @@ function showError(e: unknown) {
   errorMsg.value = formatError(e);
 }
 
+/** 请求序号：load() 与事件触发的 reloadFromEvent() 共用，晚到的旧响应一律丢弃。 */
+let loadSeq = 0;
+
 async function load() {
+  const seq = ++loadSeq;
   loading.value = true;
   try {
-    settings.value = await LanlinkService.GetSettings();
+    const s = await LanlinkService.GetSettings();
+    if (seq !== loadSeq) return;
+    settings.value = s;
+    // 成功拿到新数据就把上一次的失败提示清掉，别让旧红字和新值并存
+    errorMsg.value = "";
   } catch (e) {
+    if (seq !== loadSeq) return;
     showError(e);
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -48,8 +57,11 @@ async function save() {
   try {
     await LanlinkService.UpdateSettings(settings.value);
   } catch (e) {
-    showError(e);
+    // 先把失败原文留下来：下面的 load() 成功后会清 errorMsg（清旧红字那段逻辑），
+    // 直接 showError 再 load 会把这次保存的失败提示一并抹掉。
+    const msg = formatError(e);
     await load();
+    errorMsg.value = msg;
   } finally {
     saving.value = false;
   }
@@ -136,18 +148,24 @@ function isUserEditing(): boolean {
 
 /**
  * 响应 lanlink:settings-changed（本机设置/共享目录被改：托盘、MCP、其它窗口或
- * 另一台设备通过可信通道改了本机）。只做重拉，不弹任何提示；用户正在编辑时跳过
- * 这一次，等他自己保存或取消后的下一次事件再同步。
+ * 另一台设备通过可信通道改了本机）。只做静默重拉，**不弹任何提示**：失败只记
+ * console.warn（界面上的错误横幅归用户自己的操作，后台同步失败不该把它点亮）。
+ * 用户正在编辑时跳过这一次，等他自己保存或取消后的下一次事件再同步。
  */
 async function reloadFromEvent() {
   if (isUserEditing()) return;
+  // 自己的 load() 还在飞：让它的 finally 负责收尾 loading，别抢走 loadSeq
+  if (loading.value) return;
+  const seq = ++loadSeq;
   try {
     const s = await LanlinkService.GetSettings();
     // 拉取期间用户可能又开始编辑：晚到的响应同样不覆盖输入
+    if (seq !== loadSeq) return;
     if (isUserEditing()) return;
     settings.value = s;
+    errorMsg.value = "";
   } catch (e) {
-    showError(e);
+    console.warn("settings-changed 重拉本机设置失败", e);
   }
 }
 

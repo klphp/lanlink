@@ -223,6 +223,10 @@ async function reloadFromRemoteEvent(ev: any) {
       : (d?.deviceID ?? d?.deviceId ?? d?.id ?? "");
   if (!id || id !== props.deviceId) return;
   if (isEditing()) return;
+  // 初次 load() 还在飞时直接丢弃这次事件：loading 的收尾归 load() 的 finally 独占，
+  // 免得事件抢先 ++loadSeq 让原 load() 跳过置位、界面卡在「加载中」。
+  // 丢弃的这次同步会在下一次事件或保存后的重拉里补齐。
+  if (loading.value) return;
   const seq = ++loadSeq;
   try {
     const s = await LanlinkService.RemoteGetSettings(props.deviceId);
@@ -232,6 +236,7 @@ async function reloadFromRemoteEvent(ev: any) {
     original.value = { ...s };
     draft.value = { ...s };
     loadError.value = "";
+    actionError.value = "";
   } catch (e) {
     if (seq !== loadSeq) return;
     loadError.value = formatError(e);

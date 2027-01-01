@@ -30,6 +30,9 @@ const rowErrors = ref<Record<string, string>>({});
 /** 任意写操作（添加 / 权限切换 / 移除）进行中：行内按钮全部禁用，不并行写。 */
 const busy = computed(() => !!rowBusy.value || adding.value);
 
+/** 请求序号：load() 与事件触发的 reloadFromEvent() 共用，晚到的旧响应一律丢弃。 */
+let loadSeq = 0;
+
 function setRowError(path: string, msg: string) {
   const next = { ...rowErrors.value };
   if (msg) next[path] = msg;
@@ -38,18 +41,21 @@ function setRowError(path: string, msg: string) {
 }
 
 async function load() {
+  const seq = ++loadSeq;
   loading.value = true;
   loadError.value = "";
   addError.value = "";
   try {
     const list = await LanlinkService.ListSharedDirs();
+    if (seq !== loadSeq) return;
     dirs.value = Array.isArray(list) ? [...list] : [];
     // 重拉成功后清掉上一轮的逐行错误，免得别的行残留旧提示
     rowErrors.value = {};
   } catch (e) {
+    if (seq !== loadSeq) return;
     loadError.value = formatError(e);
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
@@ -114,24 +120,26 @@ async function addDir() {
   }
 }
 
-/** 写操作进行中（切权限/移除/添加）：别用外部推来的列表打断当前操作。 */
-function isBusy(): boolean {
-  return !!rowBusy.value || adding.value;
-}
-
 /**
  * 响应 lanlink:settings-changed：本机共享目录可能被托盘、MCP 或另一台设备改了，
  * 静默重拉一次列表。不闪加载态、不弹提示；正在写的时候跳过，等写完自己会 load。
+ * 与 load() 共用 loadSeq：并发的两次事件里晚到的旧响应直接丢弃，不覆盖新列表。
  */
 async function reloadFromEvent() {
-  if (isBusy()) return;
+  if (busy.value) return;
+  // 自己那次 load() 还在飞：让它的 finally 负责收尾 loading，别抢走 loadSeq
+  if (loading.value) return;
+  const seq = ++loadSeq;
   try {
     const list = await LanlinkService.ListSharedDirs();
-    if (isBusy()) return;
+    if (seq !== loadSeq) return;
+    if (busy.value) return;
     dirs.value = Array.isArray(list) ? [...list] : [];
     rowErrors.value = {};
     loadError.value = "";
+    addError.value = "";
   } catch (e) {
+    if (seq !== loadSeq) return;
     loadError.value = formatError(e);
   }
 }
