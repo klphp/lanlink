@@ -3,7 +3,10 @@
  * 受控端「停止控制」浮窗（/?view=control-stop）。
  *
  * 本机正在被远程控制时由 Go 侧自动弹出（窗口名 control-stop，钉在主屏
- * 右下角、不抢焦点、不进任务栏/Dock）。3 秒没有新的远程事件就自动关闭。
+ * 右下角、不抢焦点、不进任务栏/Dock）。浮窗按控制会话保持——控制方
+ * session.start / session.stop 决定它何时出现与关闭；只有走旧的空闲
+ * 规则时才按 ControlIdleAfter（internal/input/control.go，15 秒无事件）
+ * 自动关闭。
  *
  * 整块只有一个按钮，谁都能点：点它 → 调 Go 绑定
  * InputControlService.StopInputControl()，进入暂停态（后续 input.event 返回
@@ -38,7 +41,7 @@ async function stopControl() {
     <button
       type="button"
       :disabled="stopping"
-      class="h-full w-full min-w-0 whitespace-nowrap rounded-md bg-destructive px-3 text-sm font-medium text-destructive-foreground transition-opacity hover:opacity-90 disabled:opacity-60"
+      class="h-full w-full min-w-0 whitespace-nowrap rounded-md bg-destructive px-3 text-sm font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
       @click="stopControl"
     >
       {{ t("controlStop.stopButton") }}
