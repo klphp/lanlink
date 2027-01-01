@@ -140,7 +140,9 @@ async function reloadFromEvent() {
     addError.value = "";
   } catch (e) {
     if (seq !== loadSeq) return;
-    loadError.value = formatError(e);
+    // 后台同步失败只记日志、不点亮 loadError（与 LocalSettingsPanel 同口径）：
+    // 用户没点任何按钮，不该在面板上冒出红字。
+    console.warn("settings-changed 重拉共享目录失败", e);
   }
 }
 

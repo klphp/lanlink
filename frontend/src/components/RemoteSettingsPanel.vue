@@ -237,9 +237,12 @@ async function reloadFromRemoteEvent(ev: any) {
     draft.value = { ...s };
     loadError.value = "";
     actionError.value = "";
+    savedMsg.value = "";
   } catch (e) {
     if (seq !== loadSeq) return;
-    loadError.value = formatError(e);
+    // 后台同步失败只记日志、不点亮 loadError（与 LocalSettingsPanel 同口径）：
+    // 模板里 v-else-if="loadError" 会把整块表单替换成错误页，而这次是静默重拉。
+    console.warn("remote-settings-changed 重拉远程设置失败", e);
   }
   if (!sharedBusy.value && !saving.value) await loadShared();
 }
