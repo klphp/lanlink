@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/klphp/lanlink/internal/input"
+	"github.com/klphp/lanlink/internal/pair"
 )
 
 // ControlState 本机键鼠控制态（托盘 / 前端读取）。
@@ -50,6 +53,42 @@ type controlState struct {
 	// onEnd 采集协程自己退出（连续发送失败 / 采样器报错）时的回调，main 注入用来刷托盘。
 	// 主动 StopControl 不调用它（见 StartControl 里的注释），免得把用户停止报成失败。
 	onEnd func(ControlState)
+	// session 当前控制会话 id（每次 StartControl 换一个）；StopControl / 采集退出
+	// 时用它发 input.session.stop。空 = 没有进行中的控制。
+	session string
+	// peer 当前在控制的对方设备（结束会话时用它发信令）。
+	peer pair.Peer
+	// sessionSeq 会话 id 的自增计数（只在本机内存里用来区分会话）。
+	sessionSeq int
+}
+
+// controlSessionTimeout 控制会话信令（input.session.start / stop）的发送超时。
+//
+// 信令只是让对方的「停止控制」浮窗按会话开关，发不出去也不该拖住控制本身，
+// 所以给一个短超时、失败只记 warn。
+const controlSessionTimeout = 3 * time.Second
+
+// sendControlSession 发一条控制会话信令（start=true 开始，false 结束）。
+//
+// 旧版本对端不认这两个 op（回 unknown op）：Debug 一行就行，不算异常 ——
+// 对方退回自己的空闲规则。其它错误记 warn，一律不往上抛。
+func (s *LanlinkService) sendControlSession(peer pair.Peer, sessionID string, start bool) {
+	if s == nil || s.inject == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), controlSessionTimeout)
+	defer cancel()
+	act := "开始"
+	if !start {
+		act = "结束"
+	}
+	if err := s.inject.SendSession(ctx, peer, sessionID, start); err != nil {
+		if errors.Is(err, input.ErrSessionUnsupported) {
+			slog.Debug("对方不认识控制会话信令（旧版本），退回空闲规则", "device", peer.Name, "action", act)
+			return
+		}
+		slog.Warn("发送控制会话信令失败", "device", peer.Name, "action", act, "err", err)
+	}
 }
 
 // StartControl 开始控制 deviceID：采集本机键鼠并发 input.event。
@@ -87,14 +126,27 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 	// 并发的 StopControl 不会落在两段锁中间被吃掉（旧写法是两段锁）。
 	s.ctl.mu.Lock()
 	prev := s.ctl.cancel
+	// 换设备时把上一台的控制会话结束掉，别让它的浮窗一直挂着。
+	prevPeer := s.ctl.peer
+	prevSession := s.ctl.session
 	s.ctl.gen++
 	gen := s.ctl.gen
 	s.ctl.cancel = cancel
+	s.ctl.peer = peer
+	s.ctl.sessionSeq++
+	sessionID := strconv.Itoa(s.ctl.sessionSeq)
+	s.ctl.session = sessionID
 	s.ctl.state = ControlState{Active: true, DeviceID: id, Mode: string(m)}
 	s.ctl.mu.Unlock()
 	if prev != nil {
 		prev()
 	}
+	if prevSession != "" && prevPeer.ID != "" && prevPeer.ID != peer.ID {
+		go s.sendControlSession(prevPeer, prevSession, false)
+	}
+	// 告诉对方「开始控制」：对方据此把「停止控制」浮窗按会话保持住
+	// （旧版本对端不认这个 op，只记 debug，不影响注入）。
+	go s.sendControlSession(peer, sessionID, true)
 
 	go func() {
 		fails := 0
@@ -116,15 +168,23 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 		ended := false
 		var endState ControlState
 		onEnd := s.ctl.onEnd
+		stopSession := ""
 		if s.ctl.gen == gen {
 			s.ctl.cancel = nil
 			s.ctl.state.Active = false
 			s.ctl.state.recordRunErr(runErr)
+			stopSession = s.ctl.session
+			s.ctl.session = ""
+			s.ctl.peer = pair.Peer{}
 			// 代次仍是自己 = 不是被 StopControl / 换设备顶掉的，是采集自己退出的。
 			ended = true
 			endState = s.ctl.state
 		}
 		s.ctl.mu.Unlock()
+		if ended && stopSession != "" {
+			// 采集自己退出也要告诉对方结束会话，否则对方浮窗会一直挂着。
+			go s.sendControlSession(peer, stopSession, false)
+		}
 		if runErr != nil {
 			slog.Warn("键鼠控制已中止", "device", peer.Name, "err", runErr)
 		}
@@ -146,12 +206,21 @@ func (s *LanlinkService) StopControl() {
 	s.ctl.mu.Lock()
 	cancel := s.ctl.cancel
 	was := s.ctl.state.Active
+	stopPeer := s.ctl.peer
+	stopSession := s.ctl.session
 	s.ctl.cancel = nil
 	s.ctl.gen++
 	s.ctl.state = ControlState{}
+	s.ctl.session = ""
+	s.ctl.peer = pair.Peer{}
 	s.ctl.mu.Unlock()
 	if cancel != nil {
 		cancel()
+	}
+	if stopSession != "" && stopPeer.ID != "" {
+		// 对方浮窗按会话保持：结束会话的信令要发出去（异步，失败只记 warn，
+		// 不拖住本机的停止动作）。
+		go s.sendControlSession(stopPeer, stopSession, false)
 	}
 	if was {
 		slog.Info("键鼠控制已停止")

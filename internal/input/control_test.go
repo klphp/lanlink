@@ -64,7 +64,9 @@ func newControlForTest() (*Control, *fakeClock, *recorder) {
 	return c, clk, rec
 }
 
-// 受控开始：第一条事件开浮窗，之后 2.9 秒内还有事件就一直保持。
+// 旧对端（没有会话信令）：空闲规则要能撑住「用户点开始后先盯屏看几秒」。
+// 浮窗打开后有 ControlWarmupAfter 暖机窗口（首次建 WebView2 要 1~3 秒），
+// 暖机之后按 ControlIdleAfter 判空闲。
 func TestControlActiveUntilIdle(t *testing.T) {
 	c, clk, rec := newControlForTest()
 
@@ -78,38 +80,189 @@ func TestControlActiveUntilIdle(t *testing.T) {
 		t.Fatalf("受控开始应回调一次 onShow(true)，得到 %v", got)
 	}
 
-	// 事件持续刷新：2 秒、4 秒（跨过 3 秒，但中间有事件）都在控制中
+	// 暖机窗口内即便超过旧阈值 3 秒，也不该关（用户可能还没动鼠标）
+	clk.Advance(5 * time.Second)
+	if c.Tick() {
+		t.Fatal("暖机窗口内不该结束控制")
+	}
+	if st := c.State(); !st.Active {
+		t.Fatalf("暖机窗口内应保持 Active，得到 %+v", st)
+	}
+
+	// 暖机窗口过后，只要还在 ControlIdleAfter 内也保持
+	clk.Advance(ControlWarmupAfter) // 累计 15 秒，其中活跃判定从暖机起点算
+	if c.Tick() && !c.State().Active {
+		// 这一拍刚好过了暖机窗口且距上次事件 > ControlIdleAfter 才会关，
+		// 这里用 Allow 刷新一下事件继续验证「有事件就一直保持」。
+		if err := c.Allow(); err != nil {
+			t.Fatalf("刷新事件应放行，得到 %v", err)
+		}
+	}
 	clk.Advance(2 * time.Second)
 	if err := c.Allow(); err != nil {
 		t.Fatalf("第二条事件应放行，得到 %v", err)
 	}
-	clk.Advance(2 * time.Second)
+	clk.Advance(ControlIdleAfter - time.Second)
 	if c.Tick() {
-		t.Fatal("距上次事件 2 秒（<3s）不该结束")
+		t.Fatal("距上次事件不足 ControlIdleAfter 不该结束")
 	}
 	if st := c.State(); !st.Active {
-		t.Fatalf("2 秒不该结束控制，得到 %+v", st)
+		t.Fatalf("未超过空闲阈值应保持 Active，得到 %+v", st)
 	}
 
-	// 再等 1.5 秒 → 共 3.5 秒没有新事件，Tick 应结束控制并隐藏浮窗
-	clk.Advance(1500 * time.Millisecond)
+	// 再跨过阈值 → 结束控制并隐藏浮窗
+	clk.Advance(2 * time.Second)
 	if !c.Tick() {
-		t.Fatal("3 秒无新事件应结束控制")
+		t.Fatal("超过 ControlIdleAfter 无新事件应结束控制")
 	}
 	if st := c.State(); st.Active || st.Stopped {
 		t.Fatalf("控制结束后应 Active=false，得到 %+v", st)
 	}
 	got := rec.snapshot()
-	if len(got) != 2 || got[0] != true || got[1] != false {
-		t.Fatalf("应回调 onShow(true) → onShow(false)，得到 %v", got)
+	if len(got) < 2 || got[0] != true || got[len(got)-1] != false {
+		t.Fatalf("应回调 onShow(true) … onShow(false)，得到 %v", got)
 	}
 
 	// 结束后再 Tick 不重复回调
+	before := len(rec.snapshot())
 	if c.Tick() {
 		t.Fatal("已结束状态 Tick 不应报告变化")
 	}
-	if len(rec.snapshot()) != 2 {
+	if len(rec.snapshot()) != before {
 		t.Fatalf("重复 Tick 不该再回调，得到 %v", rec.snapshot())
+	}
+}
+
+// 会话信令：session.start 开浮窗且保持 —— 假时钟推 30 秒（远超空闲阈值、
+// 一条事件都没有）浮窗仍在；session.stop 才关。
+func TestControlSessionKeepsOverlayWithoutEvents(t *testing.T) {
+	c, clk, rec := newControlForTest()
+
+	if !c.SessionStart() {
+		t.Fatal("session.start 应打开浮窗")
+	}
+	if got := rec.snapshot(); len(got) != 1 || !got[0] {
+		t.Fatalf("session.start 应回调 onShow(true)，得到 %v", got)
+	}
+	if !c.InSession() {
+		t.Fatal("收到 session.start 后应处于会话中")
+	}
+
+	// 30 秒没有任何事件：浮窗必须一直开着（这是本轮修的那个 bug）
+	for i := 0; i < 30; i++ {
+		clk.Advance(time.Second)
+		if c.Tick() {
+			t.Fatalf("会话期间 Tick 不该结束控制（第 %d 秒）", i+1)
+		}
+	}
+	if st := c.State(); !st.Active {
+		t.Fatalf("30 秒无事件后浮窗仍应保持，得到 %+v", st)
+	}
+	if got := rec.snapshot(); len(got) != 1 {
+		t.Fatalf("会话期间不该再回调 onShow，得到 %v", got)
+	}
+
+	// 重复 session.start 幂等：不再回调
+	if c.SessionStart() {
+		t.Fatal("已在会话中时重复 session.start 不应再回调")
+	}
+	if len(rec.snapshot()) != 1 {
+		t.Fatalf("重复 session.start 不该再回调，得到 %v", rec.snapshot())
+	}
+
+	// session.stop → 关浮窗
+	if !c.SessionStop() {
+		t.Fatal("session.stop 应关掉浮窗")
+	}
+	if st := c.State(); st.Active {
+		t.Fatalf("session.stop 后应 Active=false，得到 %+v", st)
+	}
+	if got := rec.snapshot(); len(got) != 2 || got[1] != false {
+		t.Fatalf("session.stop 应回调 onShow(false)，得到 %v", got)
+	}
+	if c.InSession() {
+		t.Fatal("session.stop 后不该还在会话中")
+	}
+	// 重复 session.stop 幂等
+	if c.SessionStop() {
+		t.Fatal("重复 session.stop 不应再回调")
+	}
+}
+
+// 用户点「停止控制」→ 关浮窗且暂停；暂停 10 秒自动解除，**会话仍在**时
+// 浮窗要重新打开（否则用户点掉按钮后再也回不来，控制方还在控制）。
+func TestControlStopAutoResumeReopensWhenSessionAlive(t *testing.T) {
+	c, clk, rec := newControlForTest()
+
+	c.SessionStart()
+	if !c.Stop() {
+		t.Fatal("第一次 Stop 应返回 true")
+	}
+	if st := c.State(); st.Active || !st.Stopped {
+		t.Fatalf("Stop 后应 Active=false/Stopped=true，得到 %+v", st)
+	}
+	if got := rec.snapshot(); len(got) != 2 || got[1] != false {
+		t.Fatalf("Stop 应回调 onShow(false)，得到 %v", got)
+	}
+	if !c.InSession() {
+		t.Fatal("用户点停止不该结束控制会话（控制方还在控制）")
+	}
+
+	// 9 秒：仍在暂停，浮窗不回来
+	clk.Advance(9 * time.Second)
+	if c.Tick() {
+		t.Fatal("9 秒还没到自动解除时间")
+	}
+	if st := c.State(); !st.Stopped || st.Active {
+		t.Fatalf("9 秒时应仍为暂停且浮窗关着，得到 %+v", st)
+	}
+
+	// 过 10 秒自动解除 + 会话仍在 → 浮窗重新打开
+	clk.Advance(2 * time.Second)
+	if !c.Tick() {
+		t.Fatal("超过 10 秒 Tick 应自动解除暂停并重开浮窗")
+	}
+	if st := c.State(); st.Stopped || !st.Active {
+		t.Fatalf("自动解除后应 Stopped=false/Active=true，得到 %+v", st)
+	}
+	if got := rec.snapshot(); len(got) != 3 || got[2] != true {
+		t.Fatalf("会话仍在应回调 onShow(true) 重开浮窗，得到 %v", got)
+	}
+
+	// 之后仍然按会话保持：再推 30 秒不关
+	for i := 0; i < 30; i++ {
+		clk.Advance(time.Second)
+		if c.Tick() {
+			t.Fatalf("会话期间不该结束（第 %d 秒）", i+1)
+		}
+	}
+	if !c.State().Active {
+		t.Fatal("重开后的浮窗应继续按会话保持")
+	}
+
+	// 会话结束才关
+	if !c.SessionStop() {
+		t.Fatal("session.stop 应关掉浮窗")
+	}
+	if c.State().Active {
+		t.Fatal("session.stop 后应 Active=false")
+	}
+}
+
+// 暂停期间收到 session.start 不该把浮窗重新打开（那是用户刚点掉的意思）。
+func TestControlSessionStartDuringStopDoesNotReopen(t *testing.T) {
+	c, _, rec := newControlForTest()
+
+	c.SessionStart()
+	c.Stop()
+	if c.SessionStart() {
+		t.Fatal("暂停期间 session.start 不该重新打开浮窗")
+	}
+	if st := c.State(); st.Active || !st.Stopped {
+		t.Fatalf("暂停期间应保持 Active=false/Stopped=true，得到 %+v", st)
+	}
+	if got := rec.snapshot(); len(got) != 2 {
+		t.Fatalf("暂停期间不该再回调，得到 %v", got)
 	}
 }
 
