@@ -1,34 +1,40 @@
 package tray
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
 
 var enLabels = map[string]string{
-	KeyStatusFormat:      "LanLink · Online · %d devices",
-	KeyControlErrorFmt:   "Remote control didn't start: %s",
-	KeyControl:           "Keyboard & mouse control",
-	KeyCapture:           "Screenshot",
-	KeySendFiles:         "Send files…",
-	KeySharedDirs:        "Shared folders",
-	KeyRemoteSettings:    "Remote settings",
-	KeyMySharedDirs:      "My shared folders",
-	KeyOpenScreenshotDir: "Open screenshot folder",
-	KeyViewClipboard:     "View clipboard content",
-	KeySettings:          "Settings",
-	KeyQuit:              "Quit LanLink",
-	KeyOfflineSuffix:     " (offline)",
-	KeyNoSharedDirs:      "(no shared folders)",
-	KeyLoadingShared:     "(loading…)",
-	KeyDirFormat:         "%s (%s)",
-	KeyAccessRO:          "Read-only",
-	KeyAccessRW:          "Read/write",
-	KeyAccessModify:      "All",
-	KeyModeKeyboard:      "Keyboard control",
-	KeyModeMouse:         "Mouse control",
-	KeyModeBoth:          "Keyboard & mouse",
-	KeyModeOff:           "Off",
+	KeyStatusFormat:            "LanLink · Online · %d devices",
+	KeyControlErrorFmt:         "Remote control didn't start: %s",
+	KeyControl:                 "Keyboard & mouse control",
+	KeyCapture:                 "Screenshot",
+	KeySendFiles:               "Send files…",
+	KeySharedDirs:              "Shared folders",
+	KeyRemoteSettings:          "Remote settings",
+	KeyMySharedDirs:            "My shared folders",
+	KeyOpenScreenshotDir:       "Open screenshot folder",
+	KeyViewClipboard:           "View clipboard content",
+	KeySettings:                "Settings",
+	KeyQuit:                    "Quit LanLink",
+	KeyOfflineSuffix:           " (offline)",
+	KeyNoSharedDirs:            "(no shared folders)",
+	KeyLoadingShared:           "(loading…)",
+	KeyDirFormat:               "%s (%s)",
+	KeyAccessRO:                "Read-only",
+	KeyAccessRW:                "Read/write",
+	KeyAccessModify:            "All",
+	KeyModeKeyboard:            "Keyboard control",
+	KeyModeMouse:               "Mouse control",
+	KeyModeBoth:                "Keyboard & mouse",
+	KeyModeOff:                 "Off",
+	KeyDisplayFormat:           "Display %s",
+	KeyPrimarySuffix:           " (primary)",
+	KeyControlErrorPermission:  "Accessibility permission is missing — tick LanLink in System Settings",
+	KeyControlErrorUnsupported: "Remote control isn't supported on this computer",
 }
 
 func sampleModel() Model {
@@ -104,11 +110,14 @@ func TestTrayLabelsFollowLocale(t *testing.T) {
 		t.Errorf("模式标签应走词条，实际 %q", ctl.Children[0].Children[0].Label)
 	}
 
-	// 失败原因行 = 前缀词条 + 原因。
+	// 失败原因行 = 前缀词条 + 原因（已知键翻成句子，不把 err.input.* 键名显示给用户）。
 	m := sampleModel()
-	m.ControlError = "err.input.permissionDenied"
-	if !hasLabel(BuildMenu(m), "Remote control didn't start: err.input.permissionDenied") {
-		t.Error("键鼠控制失败原因行应走词条前缀")
+	m.ControlError = "err.input.permissionDenied：系统未授权"
+	if !hasLabel(BuildMenu(m), "Remote control didn't start: Accessibility permission is missing — tick LanLink in System Settings") {
+		t.Error("键鼠控制失败原因行应走词条短句（不能露出 err.input.permissionDenied 键名）")
+	}
+	if hasLabel(BuildMenu(m), "Remote control didn't start: err.input.permissionDenied") {
+		t.Error("失败原因行不应把键名原样显示")
 	}
 
 	// 「（未共享目录）」：已拉到但空列表。
@@ -202,4 +211,78 @@ func findDeep(items []Item, label string) (Item, bool) {
 		}
 	}
 	return Item{}, false
+}
+
+// 首次启动（locale.json 不存在、窗口还没开过）：按 resolveLocale 的结果选内置
+// 兜底文案 —— 英文系统直接是英文托盘，不必等前端推。
+func TestSetLocaleBasePicksLanguageBeforeFrontendPushes(t *testing.T) {
+	defer SetLocaleBase("zh-CN")
+	SetLocaleBase("en-US")
+	if got := Label(KeyCapture); got != "Screenshot" {
+		t.Errorf("英文兜底下「屏幕截图」应为 Screenshot，实际 %q", got)
+	}
+	if got := Label(KeyControlErrorPermission); !strings.Contains(got, "Accessibility") {
+		t.Errorf("英文兜底缺少错误短句，实际 %q", got)
+	}
+	SetLocaleBase("zh-CN")
+	if got := Label(KeyCapture); got != "屏幕截图" {
+		t.Errorf("中文兜底应回到「屏幕截图」，实际 %q", got)
+	}
+}
+
+// 显示器子菜单的「显示器 %s」「（主屏）」走词条，不走 main.go 里的硬编码中文。
+func TestDisplayLabelsFollowLocale(t *testing.T) {
+	defer SetLocaleBase("zh-CN")
+	SetLocaleBase("en-US")
+	if got := SprintfLabel(KeyDisplayFormat, "D2"); got != "Display D2" {
+		t.Errorf("英文显示器标签应为 Display D2，实际 %q", got)
+	}
+	if got := Label(KeyPrimarySuffix); got != " (primary)" {
+		t.Errorf("英文主屏括注应为 %q，实际 %q", " (primary)", got)
+	}
+	SetLocaleBase("zh-CN")
+	if got := SprintfLabel(KeyDisplayFormat, "D2"); got != "显示器 D2" {
+		t.Errorf("中文显示器标签应为 显示器 D2，实际 %q", got)
+	}
+	if got := Label(KeyPrimarySuffix); got != "（主屏）" {
+		t.Errorf("中文主屏括注应为 （主屏），实际 %q", got)
+	}
+}
+
+// 失败原因里的已知键翻成短句；认不出的保留原文（外部错误原样显示的既有口径）。
+func TestControlErrorReasonMapping(t *testing.T) {
+	defer SetLocaleBase("zh-CN")
+	SetLocaleBase("zh-CN")
+	if got := controlErrorLine("err.input.permissionDenied：请到 系统设置 …"); got != "键盘鼠标控制未开始：缺少「辅助功能」授权，请在系统设置里勾选 LanLink" {
+		t.Errorf("权限键应翻成短句，实际 %q", got)
+	}
+	if got := controlErrorLine("err.input.unsupported"); got != "键盘鼠标控制未开始：本机不支持键鼠控制" {
+		t.Errorf("不支持键应翻成短句，实际 %q", got)
+	}
+	if got := controlErrorLine("dial tcp 127.0.0.1:1: connect refused"); !strings.Contains(got, "dial tcp") {
+		t.Errorf("未登记的原文应保留，实际 %q", got)
+	}
+}
+
+// 内置英文兜底文案必须和前端 en-US 词条逐字一致（防两处漂移）。
+func TestEnDefaultLabelsMatchLocaleFile(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "frontend", "src", "i18n", "locales", "en-US.ts"))
+	if err != nil {
+		t.Fatalf("读不到 en-US.ts: %v", err)
+	}
+	text := string(raw)
+	for k, v := range enDefaultLabels {
+		if !strings.Contains(text, `"`+k+`": "`) {
+			t.Errorf("en-US.ts 缺词条 %s", k)
+			continue
+		}
+		if !strings.Contains(text, v) {
+			t.Errorf("en-US.ts 的 %s 与内置兜底不一致：应含 %q", k, v)
+		}
+	}
+	for k := range defaultLabels {
+		if !strings.Contains(text, `"`+k+`": "`) {
+			t.Errorf("en-US.ts 缺词条 %s（中文兜底有、英文兜底漏了）", k)
+		}
+	}
 }
