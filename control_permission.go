@@ -44,12 +44,16 @@ func promptAccessibilityPermission() {
 		permMu.Unlock()
 		return
 	}
-	permLastShown = now
 	permMu.Unlock()
 
 	if promptPermission() {
+		// 已授权（不用引导）：不占 10 秒节流窗口，下一次失败仍能正常引导。
 		return
 	}
+	// 真正需要引导时才写时间戳，免得「已授权」白占一个窗口。
+	permMu.Lock()
+	permLastShown = now
+	permMu.Unlock()
 	if err := openAccessibility(); err != nil {
 		slog.Warn("打开辅助功能设置面板失败", "err", err)
 	}
