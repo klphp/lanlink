@@ -85,6 +85,27 @@ function toggleAutoStart() {
   void save();
 }
 
+// 「允许截取本机屏幕」：关掉后任何对方设备都取不到本机屏幕（后端在
+// screen.capture / screen.displays 处直接回 err.screenshot.disabled）。
+// 打开时若本机还没有系统「屏幕录制」授权，后端会弹系统授权框并打开
+// 系统设置对应的面板，这里提示一句「授权后请重启应用」。
+const screenPermNotice = ref("");
+
+async function toggleScreenCapture() {
+  if (!settings.value) return;
+  const next = !settings.value.allowScreenCapture;
+  settings.value = { ...settings.value, allowScreenCapture: next };
+  screenPermNotice.value = "";
+  await save();
+  if (!next || errorMsg.value) return;
+  try {
+    const granted = await LanlinkService.GuideScreenPermission();
+    if (!granted) screenPermNotice.value = t("settings.local.screenPermissionNotice");
+  } catch {
+    /* 引导失败不拦用户改设置 */
+  }
+}
+
 const editingName = ref(false);
 const nameDraft = ref("");
 
@@ -286,6 +307,26 @@ onUnmounted(() => {
 
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="min-w-0 flex-1">
+            <div class="text-sm font-medium">{{ t("settings.local.allowScreenCapture") }}</div>
+            <div class="text-xs text-muted-foreground">{{ t("settings.local.allowScreenCaptureHint") }}</div>
+          </div>
+          <button
+            type="button"
+            class="relative h-5 w-9 shrink-0 rounded-full border border-border transition-colors"
+            :class="settings?.allowScreenCapture ? 'bg-primary' : 'bg-muted'"
+            :aria-pressed="!!settings?.allowScreenCapture"
+            :disabled="loading || saving || !settings"
+            @click="toggleScreenCapture"
+          >
+            <span
+              class="absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all"
+              :class="settings?.allowScreenCapture ? 'left-[18px]' : 'left-0.5'"
+            />
+          </button>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="min-w-0 flex-1">
             <div class="text-sm font-medium">{{ t("settings.local.deviceName") }}</div>
             <input
               v-if="editingName"
@@ -345,6 +386,14 @@ onUnmounted(() => {
           </button>
         </div>
       </div>
+    </div>
+
+    <div
+      v-if="screenPermNotice"
+      class="flex items-start gap-2 rounded-md border border-blue-500/40 bg-blue-500/10 px-3 py-2 text-xs text-blue-600 dark:text-blue-400"
+    >
+      <span class="mt-0.5 shrink-0">●</span>
+      <span class="min-w-0">{{ screenPermNotice }}</span>
     </div>
 
     <div

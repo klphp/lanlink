@@ -38,6 +38,9 @@ var (
 	ErrSaveFailed = errors.New("err.screenshot.saveFailed")
 	// ErrUnsupported 当前平台不支持截屏。
 	ErrUnsupported = errors.New("err.screenshot.unsupported")
+	// ErrDisabled 本机设置里关掉了「允许截取本机屏幕」(allowScreenCapture)。
+	// 本机总闸，关掉后任何对端都不再能取本机屏幕。
+	ErrDisabled = errors.New("err.screenshot.disabled")
 )
 
 // PermissionHint 权限不足时给用户的指引（照抄到错误文案里）。
@@ -139,6 +142,19 @@ func (s *Service) Displays() ([]Display, error) {
 		return nil, fmt.Errorf("%w：没有可用显示器", ErrDisplayNotFound)
 	}
 	return ds, nil
+}
+
+// CaptureAllowed 本机设置里的「允许截取本机屏幕」开关（allowScreenCapture）。
+// 默认开：设置不可用 / 读不到时按允许处理（与默认值一致）。
+func (s *Service) CaptureAllowed() bool {
+	if s == nil || s.st == nil {
+		return true
+	}
+	v, err := s.st.Get()
+	if err != nil {
+		return true
+	}
+	return v.AllowScreenCapture
 }
 
 // PermissionStatus 屏幕录制（截屏）权限是否已授予。
