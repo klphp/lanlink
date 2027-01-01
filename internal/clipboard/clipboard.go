@@ -231,6 +231,40 @@ func (s *Store) SetLimit(n int) error {
 	return s.commitLocked(next)
 }
 
+// entryMeta 条目的轻量元信息：对账只需要 hash / 大小 / 顺序，不碰 Data、Text
+// 这些大字段（现场 99 条里 1 条 13MB 图片，全表深拷贝一次就是 26MB 分配）。
+type entryMeta struct {
+	ID   string
+	Hash string
+	Size int // 内容字节数（图片取 Data 长度、文本取 Text 长度）
+}
+
+// meta 返回从旧到新的条目元信息（不复制内容）。
+func (s *Store) meta() []entryMeta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]entryMeta, 0, len(s.entries))
+	for _, e := range s.entries {
+		n := e.Size
+		if l := len(e.Data) + len(e.Text); l > n {
+			n = l
+		}
+		out = append(out, entryMeta{ID: e.ID, Hash: e.Hash, Size: n})
+	}
+	return out
+}
+
+// hashList 条目 hash 列表（最新在前），不含内容。
+func (s *Store) hashList() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]string, 0, len(s.entries))
+	for i := len(s.entries) - 1; i >= 0; i-- {
+		out = append(out, s.entries[i].Hash)
+	}
+	return out
+}
+
 // List 列出全部条目，最新的在前。返回拷贝。
 func (s *Store) List() []Entry {
 	s.mu.Lock()

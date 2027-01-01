@@ -32,6 +32,23 @@ const (
 	callTimeout = 15 * time.Second
 )
 
+// 对账推送的预算与退避（变量，测试可调）。
+var (
+	// reconcilePushBudget 单台设备每轮对账最多推的原始内容字节数；超出的条目留到下一轮，
+	// 避免一次对账把几十 MB 内容全序列化一遍把 CPU / 内存打满。
+	reconcilePushBudget = 8 << 20
+	// maxPushEntryBytes 单条超过这个大小就不再对账重推（只 warn 一次）：一条大图
+	// 重推一次要占满 15s 超时并对端照样可能超时，反复重试只是在烧 CPU。
+	maxPushEntryBytes = 4 << 20
+	// reconcileBackoffMax 对账失败退避上限。
+	reconcileBackoffMax = 5 * time.Minute
+)
+
+// marshalPushPayload 序列化一条推送载荷（变量，测试可注入计数以断言「没重复序列化」）。
+var marshalPushPayload = func(e Entry) ([]byte, error) {
+	return json.Marshal(pushPayload{Entry: e})
+}
+
 // reconcileInterval 定期按 hash 对账的间隔（变量，测试可缩短）；某台设备推送
 // 失败后标记 dirty，下一个周期就对这台设备补一遍缺的条目（去重由对端 hash
 // 保证幂等）。启动时也会把所有已配对设备标 dirty 跑一遍，补齐离线期间漏的。
@@ -79,6 +96,13 @@ type Syncer struct {
 	push Pusher
 	// dirty 推送失败的设备 id：下一个 reconcile 周期会对它整表按 hash 补缺。
 	dirty map[string]bool
+	// reconcile 失败按设备退避：next 之前不重试，step 每次失败翻倍（上限 reconcileBackoffMax）。
+	backoff     map[string]time.Time
+	backoffStep map[string]time.Duration
+	// warnedOversize 超限条目只 warn 一次（key = 条目 hash）。
+	warnedOversize map[string]bool
+	// now 时钟（测试注入）。
+	now func() time.Time
 }
 
 // digestPayload 对账请求 / 响应：只带 hash 列表。
@@ -91,7 +115,9 @@ func NewSyncer(store *Store, ident *pair.Identity, peers *pair.Peers, log *slog.
 	if log == nil {
 		log = slog.Default()
 	}
-	s := &Syncer{store: store, ident: ident, peers: peers, log: log, dirty: map[string]bool{}}
+	s := &Syncer{store: store, ident: ident, peers: peers, log: log, dirty: map[string]bool{},
+		backoff: map[string]time.Time{}, backoffStep: map[string]time.Duration{},
+		warnedOversize: map[string]bool{}, now: time.Now}
 	if ident != nil {
 		s.self = ident.ID
 	}
@@ -131,11 +157,7 @@ func (s *Syncer) handleDigest(ctx context.Context, body json.RawMessage) (any, e
 	if err := s.allowInbound(OpDigest, ""); err != nil {
 		return nil, err
 	}
-	entries := s.store.List()
-	hashes := make([]string, 0, len(entries))
-	for _, e := range entries {
-		hashes = append(hashes, e.Hash)
-	}
+	hashes := s.store.hashList()
 	return digestPayload{Hashes: hashes}, nil
 }
 
@@ -328,33 +350,61 @@ func (s *Syncer) reconcile(ctx context.Context) {
 	}
 }
 
+// reconcilePeer 对一台设备做一次按 hash 补缺。
+//
+// 开销约束（现场 clipboard.json 26MB、99 条）：
+//   - 只读条目的 hash / 大小元信息（Store.meta），不做全表深拷贝；
+//   - 缺的条目先按大小筛一遍：超过 maxPushEntryBytes 的跳过并只 warn 一次；
+//   - 每轮最多推 reconcilePushBudget 字节，剩下的留到下一轮（dirty 保持）；
+//   - 这一轮有失败就按设备退避（15s → 30s → … 上限 reconcileBackoffMax），不再每 15s 撞。
 func (s *Syncer) reconcilePeer(ctx context.Context, p Pusher, peer pair.Peer) {
+	if wait, ok := s.backoffWait(peer.ID); ok {
+		s.log.Debug("对账在退避期内，跳过", "peer", peer.Name, "wait", wait.Round(time.Second))
+		s.markDirty(peer.ID)
+		return
+	}
 	cctx, cancel := context.WithTimeout(ctx, callTimeout)
 	resp, err := p.Call(cctx, peer, pair.Request{Op: OpDigest})
 	cancel()
 	if err != nil || !resp.OK {
 		s.log.Warn("对端 hash 列表取不到，稍后再试", "peer", peer.Name, "err", err)
+		s.noteFailure(peer.ID)
 		s.markDirty(peer.ID)
 		return
 	}
 	var d digestPayload
 	if err := json.Unmarshal(resp.Body, &d); err != nil {
 		s.log.Warn("对端 hash 列表解析失败", "peer", peer.Name, "err", err)
+		s.noteFailure(peer.ID)
+		s.markDirty(peer.ID)
 		return
 	}
-	have := map[string]bool{}
+	have := make(map[string]bool, len(d.Hashes))
 	for _, h := range d.Hashes {
 		have[h] = true
 	}
-	// 从旧到新推（List 是最新在前），让对端淘汰顺序与本机一致。
-	entries := s.store.List()
-	sent, failed := 0, 0
-	for i := len(entries) - 1; i >= 0; i-- {
-		e := entries[i]
-		if have[e.Hash] {
+	metas := s.store.meta() // 从旧到新，只含 hash / 大小
+	sent, failed, skipped, deferred := 0, 0, 0, 0
+	var budget int64 = int64(reconcilePushBudget)
+	for _, m := range metas {
+		if have[m.Hash] {
 			continue
 		}
-		body, merr := json.Marshal(pushPayload{Entry: e})
+		if m.Size > maxPushEntryBytes {
+			skipped++
+			s.warnOversize(peer, m)
+			continue
+		}
+		if int64(m.Size) > budget {
+			// 预算用完：余下的留到下一轮（dirty 保留），不要一轮里全序列化一遍。
+			deferred++
+			continue
+		}
+		e, ok := s.store.Get(m.ID)
+		if !ok {
+			continue
+		}
+		body, merr := marshalPushPayload(e)
 		if merr != nil {
 			continue
 		}
@@ -365,20 +415,98 @@ func (s *Syncer) reconcilePeer(ctx context.Context, p Pusher, peer pair.Peer) {
 			failed++
 			continue
 		}
+		budget -= int64(m.Size)
 		sent++
 	}
-	if failed > 0 {
+	switch {
+	case failed > 0:
+		s.noteFailure(peer.ID)
+	case sent > 0:
+		s.noteSuccess(peer.ID)
+	}
+	if failed > 0 || deferred > 0 {
 		s.markDirty(peer.ID)
 	}
-	if sent > 0 || failed > 0 {
-		s.log.Info("剪贴板按 hash 对账补齐", "peer", peer.Name, "sent", sent, "failed", failed, "theyHave", len(d.Hashes))
+	if sent > 0 || failed > 0 || deferred > 0 {
+		s.log.Info("剪贴板按 hash 对账补齐", "peer", peer.Name, "sent", sent,
+			"failed", failed, "skippedOversize", skipped, "deferred", deferred,
+			"theyHave", len(d.Hashes))
 	}
+}
+
+// backoffWait 设备是否还在退避期。
+func (s *Syncer) backoffWait(peerID string) (time.Duration, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	until, ok := s.backoff[peerID]
+	if !ok {
+		return 0, false
+	}
+	now := s.now()
+	if !now.Before(until) {
+		return 0, false
+	}
+	return until.Sub(now), true
+}
+
+// noteFailure 记一次失败并把该设备的退避时间拉长（15s → 30s → … 上限）。
+func (s *Syncer) noteFailure(peerID string) {
+	if peerID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.backoff == nil {
+		s.backoff = map[string]time.Time{}
+	}
+	if s.backoffStep == nil {
+		s.backoffStep = map[string]time.Duration{}
+	}
+	step := s.backoffStep[peerID]
+	if step <= 0 {
+		step = reconcileInterval
+	} else {
+		step *= 2
+		if step > reconcileBackoffMax {
+			step = reconcileBackoffMax
+		}
+	}
+	s.backoffStep[peerID] = step
+	s.backoff[peerID] = s.now().Add(step)
+}
+
+// noteSuccess 对账成功后清掉该设备的退避。
+func (s *Syncer) noteSuccess(peerID string) {
+	if peerID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.backoff, peerID)
+	delete(s.backoffStep, peerID)
+}
+
+// warnOversize 单条超过 maxPushEntryBytes 时只 warn 一次（按 hash 记），
+// 否则每 15s 的对账都会重复刷同一条。
+func (s *Syncer) warnOversize(peer pair.Peer, m entryMeta) {
+	s.mu.Lock()
+	if s.warnedOversize == nil {
+		s.warnedOversize = map[string]bool{}
+	}
+	seen := s.warnedOversize[m.Hash]
+	s.warnedOversize[m.Hash] = true
+	s.mu.Unlock()
+	if seen {
+		return
+	}
+	s.log.Warn("剪贴板条目超过对账推送上限，已跳过（不再每轮重推；需要时人工清掉这条）",
+		"peer", peer.Name, "id", m.ID, "size", m.Size, "limit", maxPushEntryBytes)
 }
 
 // Publish 把一条新条目推给所有已配对设备（失败重试后仍失败则记 warn 并排队对账，
 // 不影响本机历史）。
 func (s *Syncer) Publish(ctx context.Context, e Entry) {
-	body, err := json.Marshal(pushPayload{Entry: e})
+	body, err := marshalPushPayload(e)
 	if err != nil {
 		s.log.Warn("序列化剪贴板条目失败，未广播", "id", e.ID, "err", err)
 		return
