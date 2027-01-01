@@ -135,13 +135,7 @@ func (s *LanlinkService) notifyPeerSettingsChanged(peer pair.Peer) {
 	if s == nil || s.ident == nil {
 		return
 	}
-	body, err := json.Marshal(map[string]string{"id": s.ident.ID})
-	if err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), remoteSettingsTimeout)
-	defer cancel()
-	if _, err := pair.Call(ctx, peer.Addr, s.ident, peer, pair.Request{Op: settings.OpChanged, Body: body}); err != nil {
+	if err := s.sendSettingsChanged(peer); err != nil {
 		slog.Warn("通知对方设置已变失败（对方界面可能未及时刷新）", "device", peer.ID, "err", err)
 	}
 }

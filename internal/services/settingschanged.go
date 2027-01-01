@@ -14,6 +14,10 @@ func (s *LanlinkService) emitEvent(name string, payload any) {
 	if s == nil {
 		return
 	}
+	if hook := s.emitHook; hook != nil {
+		hook(name, payload)
+		return
+	}
 	s.remoteTarget.mu.Lock()
 	app := s.remoteTarget.app
 	s.remoteTarget.mu.Unlock()

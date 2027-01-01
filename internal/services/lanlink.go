@@ -113,6 +113,12 @@ type LanlinkService struct {
 	// remoteTarget 托盘「远程设置」选中的目标设备（前端 mount/收到事件时取走）。
 	remoteTarget remoteTargetState
 
+	// peerNotify 本机配置变更后通知已配对设备的去抖器（只在后台 goroutine 发送）。
+	peerNotify settingsNotifierState
+
+	// emitHook 测试用的事件记录钩子（nil = 走 app.Event.Emit）。
+	emitHook func(name string, payload any)
+
 	// remoteShared 托盘对方组「共享目录」选中的目标设备（前端 mount/收到事件时取走）。
 	remoteShared remoteSharedTargetState
 

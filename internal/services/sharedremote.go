@@ -195,6 +195,10 @@ func (s *LanlinkService) RemoteDelete(node, dirID, relPath string) error {
 // 对方操作权限为禁止回 err.shared.permissionDenied；配置修改权限不是跟随回
 // err.settings.notFollow；目录不在共享列表里回 err.shared.notShared；取值非法回
 // err.shared.badAccess。不增删目录。
+//
+// 成功 / 被拒两条路径的事件口径与 RemoteSetSettings 对齐：成功时通知对方与本机
+// 窗口重拉（对方那台已开着的共享目录面板要刷新）；被拒（操作权限禁止 / 配置修改
+// 权限不是跟随）时也发一条按设备的重拉事件，让本机面板看得到「被拒」这件事。
 func (s *LanlinkService) RemoteSetSharedDirAccess(node, root, access string) error {
 	peer, client, err := s.sharePeer(node)
 	if err != nil {
@@ -203,7 +207,15 @@ func (s *LanlinkService) RemoteSetSharedDirAccess(node, root, access string) err
 	ctx, cancel := context.WithTimeout(context.Background(), remoteSharedTimeout)
 	defer cancel()
 	if err := client.SetAccess(ctx, peer, root, access); err != nil {
-		return mapSharedError(err)
+		werr := mapSharedError(err)
+		if errors.Is(werr, shared.ErrPermissionDenied) || errors.Is(werr, shared.ErrConfigNotFollow) {
+			s.EmitRemoteSettingsChanged(peer.ID)
+		}
+		return werr
 	}
+	// 通知对方（去抖，不阻塞这条 RPC 的返回），再通知本机窗口按设备重拉。
+	s.peerNotify.schedule([]pair.Peer{peer}, s.sendSettingsChanged)
+	s.EmitRemoteSettingsChanged(peer.ID)
+	s.EmitSettingsChanged()
 	return nil
 }
