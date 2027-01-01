@@ -6,7 +6,8 @@
  * 涉及的字段，其余字段原样回传，别把别处的设置抹掉。取值校验归后端，前端
  * 不重复校验，失败时把后端原文显示出来。
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { Events } from "@wailsio/runtime";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { Settings } from "../../bindings/github.com/klphp/lanlink/internal/settings/models.js";
 import { useI18n } from "../i18n";
@@ -128,7 +129,41 @@ async function pickScreenshotDir() {
   }
 }
 
-onMounted(load);
+/** 用户正在改或正在存：别拿外部推过来的值覆盖输入。 */
+function isUserEditing(): boolean {
+  return saving.value || editingName.value || pickingDir.value || pickingShotDir.value;
+}
+
+/**
+ * 响应 lanlink:settings-changed（本机设置/共享目录被改：托盘、MCP、其它窗口或
+ * 另一台设备通过可信通道改了本机）。只做重拉，不弹任何提示；用户正在编辑时跳过
+ * 这一次，等他自己保存或取消后的下一次事件再同步。
+ */
+async function reloadFromEvent() {
+  if (isUserEditing()) return;
+  try {
+    const s = await LanlinkService.GetSettings();
+    // 拉取期间用户可能又开始编辑：晚到的响应同样不覆盖输入
+    if (isUserEditing()) return;
+    settings.value = s;
+  } catch (e) {
+    showError(e);
+  }
+}
+
+let offSettingsChanged: (() => void) | undefined;
+
+onMounted(() => {
+  void load();
+  offSettingsChanged = Events.On("lanlink:settings-changed", () => {
+    void reloadFromEvent();
+  });
+});
+
+onUnmounted(() => {
+  offSettingsChanged?.();
+  offSettingsChanged = undefined;
+});
 </script>
 
 <template>

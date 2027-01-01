@@ -13,7 +13,8 @@
  *     成功后重新拉一次，以那台设备落盘后的值为准；
  *   · 取值校验归后端，前端不重复校验，失败原文交给 formatError 显示。
  */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { Events } from "@wailsio/runtime";
 import { AlertCircle, Check, Loader2 } from "@lucide/vue";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { Settings } from "../../bindings/github.com/klphp/lanlink/internal/settings/models.js";
@@ -186,10 +187,59 @@ function onPickedDir(path: string) {
   draft.value = { ...draft.value, [field]: path };
 }
 
+let offRemoteChanged: (() => void) | undefined;
+
 onMounted(() => {
   void load();
   void loadShared();
+  offRemoteChanged = Events.On(
+    "lanlink:remote-settings-changed",
+    (ev: any) => {
+      void reloadFromRemoteEvent(ev);
+    },
+  );
 });
+
+onUnmounted(() => {
+  offRemoteChanged?.();
+  offRemoteChanged = undefined;
+});
+
+/** 用户正在改/正在存/正在选目录：外部推来的值不覆盖输入。 */
+function isEditing(): boolean {
+  return saving.value || dirty.value || pickerFor.value !== "";
+}
+
+/**
+ * 响应 lanlink:remote-settings-changed（payload 是设备 ID 字符串）：
+ * 只处理面板当前正显示的那台设备，别的设备直接忽略；事件不带任何字段，
+ * 一切以重新调 RemoteGetSettings 的返回为准。用户正在编辑时跳过。
+ */
+async function reloadFromRemoteEvent(ev: any) {
+  const d = ev?.data;
+  const id =
+    typeof d === "string"
+      ? d.trim()
+      : (d?.deviceID ?? d?.deviceId ?? d?.id ?? "");
+  if (!id || id !== props.deviceId) return;
+  if (isEditing()) return;
+  const seq = ++loadSeq;
+  try {
+    const s = await LanlinkService.RemoteGetSettings(props.deviceId);
+    // 拉取期间用户可能又开始编辑，或又换了设备：晚到的响应丢弃
+    if (seq !== loadSeq) return;
+    if (isEditing()) return;
+    original.value = { ...s };
+    draft.value = { ...s };
+    loadError.value = "";
+  } catch (e) {
+    if (seq !== loadSeq) return;
+    loadError.value = formatError(e);
+  }
+  if (!sharedBusy.value && !saving.value) await loadShared();
+}
+
+
 
 // 窗口开着时托盘换设备（v-if 不重建组件，靠 deviceId 变化重拉）：旧表单和旧错误一并清掉
 watch(

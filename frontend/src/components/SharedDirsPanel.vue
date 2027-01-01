@@ -7,7 +7,8 @@
  * 权限取值都由后端校验，前端把输入原样传过去，失败时把后端返回的错误文案
  * 显示出来，不静默吞掉。
  */
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
+import { Events } from "@wailsio/runtime";
 import * as LanlinkService from "../../bindings/github.com/klphp/lanlink/internal/services/lanlinkservice.js";
 import type { SharedDir } from "../../bindings/github.com/klphp/lanlink/internal/services/models.js";
 import { useI18n } from "../i18n";
@@ -113,7 +114,41 @@ async function addDir() {
   }
 }
 
-onMounted(load);
+/** 写操作进行中（切权限/移除/添加）：别用外部推来的列表打断当前操作。 */
+function isBusy(): boolean {
+  return !!rowBusy.value || adding.value;
+}
+
+/**
+ * 响应 lanlink:settings-changed：本机共享目录可能被托盘、MCP 或另一台设备改了，
+ * 静默重拉一次列表。不闪加载态、不弹提示；正在写的时候跳过，等写完自己会 load。
+ */
+async function reloadFromEvent() {
+  if (isBusy()) return;
+  try {
+    const list = await LanlinkService.ListSharedDirs();
+    if (isBusy()) return;
+    dirs.value = Array.isArray(list) ? [...list] : [];
+    rowErrors.value = {};
+    loadError.value = "";
+  } catch (e) {
+    loadError.value = formatError(e);
+  }
+}
+
+let offSettingsChanged: (() => void) | undefined;
+
+onMounted(() => {
+  void load();
+  offSettingsChanged = Events.On("lanlink:settings-changed", () => {
+    void reloadFromEvent();
+  });
+});
+
+onUnmounted(() => {
+  offSettingsChanged?.();
+  offSettingsChanged = undefined;
+});
 </script>
 
 <template>
