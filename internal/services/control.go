@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -16,6 +17,24 @@ type ControlState struct {
 	DeviceID  string `json:"deviceId,omitempty"`
 	Mode      string `json:"mode,omitempty"`
 	LastError string `json:"lastError,omitempty"`
+	// LocalPermission 这次失败是不是「本机缺辅助功能授权」（errors.Is(err,
+	// input.ErrLocalPermission)）。托盘靠它决定原因行能不能点；不能拿错误
+	// 文案去匹配 —— 对方设备缺授权时文案里也有 PermissionHint，但那不是本机
+	// 缺授权。
+	LocalPermission bool `json:"localPermission,omitempty"`
+}
+
+// recordRunErr 记录采集协程的结束错误。
+//
+// LocalPermission 只认 errors.Is(err, input.ErrLocalPermission)，不看错误文案：
+// 对方设备缺「辅助功能」授权时返回的文案里也带 PermissionHint，但那不是本机
+// 缺授权，托盘原因行不该变成可点。
+func (st *ControlState) recordRunErr(err error) {
+	if err == nil {
+		return
+	}
+	st.LastError = err.Error()
+	st.LocalPermission = errors.Is(err, input.ErrLocalPermission)
 }
 
 // controlState 控制态 + 取消函数（同一时刻只控制一台设备）。
@@ -54,7 +73,9 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 	cap := input.NewCapture(s.ctl.sampler, m, slog.Default())
 	okPerm, perr := cap.Permission()
 	if perr != nil {
-		return fmt.Errorf("%w：%v", input.ErrLocalPermission, perr)
+		// 采集后端不可用（ErrUnsupported 等）：原样透传，别包成 ErrLocalPermission，
+		// 否则「平台不支持」会被当成「缺辅助功能授权」去弹系统设置。
+		return perr
 	}
 	if !okPerm {
 		return fmt.Errorf("%w：%s", input.ErrLocalPermission, input.PermissionHint)
@@ -98,9 +119,7 @@ func (s *LanlinkService) StartControl(deviceID string, mode string) error {
 		if s.ctl.gen == gen {
 			s.ctl.cancel = nil
 			s.ctl.state.Active = false
-			if runErr != nil {
-				s.ctl.state.LastError = runErr.Error()
-			}
+			s.ctl.state.recordRunErr(runErr)
 			// 代次仍是自己 = 不是被 StopControl / 换设备顶掉的，是采集自己退出的。
 			ended = true
 			endState = s.ctl.state

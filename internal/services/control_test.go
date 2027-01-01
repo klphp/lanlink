@@ -178,6 +178,11 @@ func TestControlEndCallbackOnCaptureFailure(t *testing.T) {
 		if st.DeviceID != peer.ID {
 			t.Fatalf("回调里的 DeviceID = %q，期望 %q", st.DeviceID, peer.ID)
 		}
+		// 发送失败不是本机缺授权，LocalPermission 必须为 false（否则托盘原因行
+		// 会变成可点、点开本机辅助功能面板）。
+		if st.LocalPermission {
+			t.Fatalf("发送失败不该判成本机缺授权：%+v", st)
+		}
 	case <-time.After(8 * time.Second):
 		t.Fatal("等不到 onEnd 回调（采集失败退出没通知托盘）")
 	}

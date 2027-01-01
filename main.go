@@ -1250,8 +1250,11 @@ func main() {
 		clearControlByID(st.DeviceID)
 		if st.LastError != "" {
 			controlError = st.LastError
-			// 采集中途因本机缺授权中止时原因行也可点（文案带 PermissionHint）。
-			controlErrorLocal = strings.Contains(st.LastError, input.PermissionHint)
+			// 来源是 ControlState.LocalPermission（控制结束时按
+			// errors.Is(runErr, input.ErrLocalPermission) 判定），不能用错误
+			// 文案匹配：对方设备缺授权时文案里也有 PermissionHint，但那不是
+			// 本机缺授权，点了开本机系统设置没用。
+			controlErrorLocal = st.LocalPermission
 		}
 		trayMu.Unlock()
 		if trayRefreshFn != nil {
